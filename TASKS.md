@@ -13,11 +13,11 @@
 - [x] Seed 5 sample rows so UI can be tested immediately.
 
 ## Milestone 2: Dashboard UI
-- [ ] Create branch `task/m2-dashboard-ui`.
-- [ ] Build 3-tab dashboard: `Open Now`, `Upcoming`, `My Tracker`.
-- [ ] Add dynamic filters (`All` selected by default) for Location, Domain, and Verification Status.
-- [ ] Build detail side-drawer showing JD, stipend, deadline, and links.
-- [ ] Verify layout and console errors using `chrome-devtools` / `playwright`.
+- [x] Create branch `task/m2-dashboard-ui`.
+- [x] Build 3-tab dashboard: `Open Now`, `Upcoming`, `My Tracker`.
+- [x] Add dynamic filters (`All` selected by default) for Location, Domain, and Verification Status.
+- [x] Build detail side-drawer showing JD, stipend, deadline, and links.
+- [x] Verify layout and console errors using `chrome-devtools` / `playwright`.
 
 ## Milestone 3: Python Collector & Link Verifier
 - [ ] Create branch `task/m3-python-collector`.

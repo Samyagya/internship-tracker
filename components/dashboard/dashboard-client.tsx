@@ -1,0 +1,1015 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Bookmark,
+  CalendarClock,
+  ExternalLink,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  APPLICATION_STAGES,
+  formatShortDate,
+  getCompanyHostname,
+} from "@/lib/constants";
+import { getSupabaseClient } from "@/lib/supabase";
+import type {
+  Application,
+  ApplicationStage,
+  HistoricalCycle,
+  Internship,
+} from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { InternshipDrawer } from "./internship-drawer";
+import { StageBadge, VerificationBadge } from "./status-badges";
+
+type TabValue = "open" | "upcoming" | "tracker";
+type VerificationFilter = "all" | "verified" | "not_verified";
+type StageFilter = "all" | ApplicationStage;
+
+const VERIFICATION_ITEMS = [
+  { value: "all", label: "All statuses" },
+  { value: "verified", label: "Verified" },
+  { value: "not_verified", label: "Not Verified" },
+];
+
+const INLINE_STAGE_ITEMS = APPLICATION_STAGES.map((stage) => ({
+  value: stage.value,
+  label: stage.label,
+}));
+
+export function DashboardClient() {
+  const [activeTab, setActiveTab] = useState<TabValue>("open");
+  const [internships, setInternships] = useState<Internship[]>([]);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [cycles, setCycles] = useState<HistoricalCycle[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Filters (defaulting to All per PRD)
+  const [searchQuery, setSearchQuery] = useState("");
+  const [locationFilter, setLocationFilter] = useState("all");
+  const [domainFilter, setDomainFilter] = useState("all");
+  const [verificationFilter, setVerificationFilter] =
+    useState<VerificationFilter>("all");
+  const [stageFilter, setStageFilter] = useState<StageFilter>("all");
+
+  // Detail drawer
+  const [selectedInternshipId, setSelectedInternshipId] = useState<
+    string | null
+  >(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Busy row IDs for quick save/stage updates
+  const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null);
+
+  const fetchAll = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    const [internshipsRes, applicationsRes, cyclesRes] = await Promise.all([
+      supabase
+        .from("internships")
+        .select("*")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("applications")
+        .select("*")
+        .order("updated_at", { ascending: false }),
+      supabase
+        .from("historical_cycles")
+        .select("*")
+        .order("company", { ascending: true }),
+    ]);
+
+    if (internshipsRes.error) throw internshipsRes.error;
+    if (applicationsRes.error) throw applicationsRes.error;
+    if (cyclesRes.error) throw cyclesRes.error;
+
+    return {
+      internships: (internshipsRes.data ?? []) as Internship[],
+      applications: (applicationsRes.data ?? []) as Application[],
+      cycles: (cyclesRes.data ?? []) as HistoricalCycle[],
+    };
+  }, []);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchAll();
+      setInternships(data.internships);
+      setApplications(data.applications);
+      setCycles(data.cycles);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to load internships from Supabase."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchAll]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAll()
+      .then((data) => {
+        if (cancelled) return;
+        setInternships(data.internships);
+        setApplications(data.applications);
+        setCycles(data.cycles);
+        setError(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load internships from Supabase."
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchAll]);
+
+  const applicationsByInternshipId = useMemo(() => {
+    const map = new Map<string, Application>();
+    for (const app of applications) {
+      map.set(app.internship_id, app);
+    }
+    return map;
+  }, [applications]);
+
+  const internshipsById = useMemo(() => {
+    const map = new Map<string, Internship>();
+    for (const item of internships) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [internships]);
+
+  // Dynamic filter options discovered from loaded data
+  const openInternships = useMemo(
+    () => internships.filter((item) => item.status === "open"),
+    [internships]
+  );
+
+  const locationOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const item of openInternships) {
+      if (item.location?.trim()) unique.add(item.location.trim());
+    }
+    const sorted = Array.from(unique)
+      .filter((loc) => loc.toLowerCase() !== "remote")
+      .sort((a, b) => a.localeCompare(b));
+    return [
+      { value: "all", label: "All locations" },
+      { value: "Remote", label: "Remote" },
+      ...sorted.map((loc) => ({ value: loc, label: loc })),
+    ];
+  }, [openInternships]);
+
+  const domainOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const item of openInternships) {
+      if (item.domain?.trim()) unique.add(item.domain.trim());
+    }
+    return [
+      { value: "all", label: "All domains" },
+      ...Array.from(unique)
+        .sort((a, b) => a.localeCompare(b))
+        .map((domain) => ({ value: domain, label: domain })),
+    ];
+  }, [openInternships]);
+
+  const filteredOpenInternships = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return openInternships.filter((item) => {
+      if (locationFilter !== "all") {
+        if (item.location.trim().toLowerCase() !== locationFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      if (domainFilter !== "all") {
+        if ((item.domain ?? "").trim().toLowerCase() !== domainFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      if (
+        verificationFilter !== "all" &&
+        item.verification_status !== verificationFilter
+      ) {
+        return false;
+      }
+      if (q) {
+        const haystack = [
+          item.company,
+          item.role,
+          item.domain ?? "",
+          item.location,
+          item.source_repo,
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    openInternships,
+    locationFilter,
+    domainFilter,
+    verificationFilter,
+    searchQuery,
+  ]);
+
+  const hasActiveFilters =
+    searchQuery.trim() !== "" ||
+    locationFilter !== "all" ||
+    domainFilter !== "all" ||
+    verificationFilter !== "all";
+
+  function clearFilters() {
+    setSearchQuery("");
+    setLocationFilter("all");
+    setDomainFilter("all");
+    setVerificationFilter("all");
+  }
+
+  const trackedRows = useMemo(() => {
+    return applications
+      .map((application) => ({
+        application,
+        internship: internshipsById.get(application.internship_id) ?? null,
+      }))
+      .filter((row): row is { application: Application; internship: Internship } =>
+        Boolean(row.internship)
+      );
+  }, [applications, internshipsById]);
+
+  const stageCounts = useMemo(() => {
+    const counts: Record<StageFilter, number> = {
+      all: trackedRows.length,
+      saved: 0,
+      applied: 0,
+      shortlisted: 0,
+      offer: 0,
+      rejected: 0,
+    };
+    for (const row of trackedRows) {
+      counts[row.application.stage] += 1;
+    }
+    return counts;
+  }, [trackedRows]);
+
+  const filteredTrackedRows = useMemo(() => {
+    if (stageFilter === "all") return trackedRows;
+    return trackedRows.filter((row) => row.application.stage === stageFilter);
+  }, [trackedRows, stageFilter]);
+
+  const selectedInternship = selectedInternshipId
+    ? internshipsById.get(selectedInternshipId) ?? null
+    : null;
+  const selectedApplication = selectedInternshipId
+    ? applicationsByInternshipId.get(selectedInternshipId) ?? null
+    : null;
+
+  function openDrawer(internship: Internship) {
+    setSelectedInternshipId(internship.id);
+    setDrawerOpen(true);
+  }
+
+  const showTransientNotice = useCallback((message: string) => {
+    setInlineNotice(message);
+    window.setTimeout(() => {
+      setInlineNotice((prev) => (prev === message ? null : prev));
+    }, 2400);
+  }, []);
+
+  const handleUpsertApplication = useCallback(
+    async (
+      internshipId: string,
+      stage: ApplicationStage,
+      notes: string | null
+    ) => {
+      setBusyIds((prev) => ({ ...prev, [internshipId]: true }));
+      try {
+        const supabase = getSupabaseClient();
+        const existing = applicationsByInternshipId.get(internshipId);
+        const now = new Date().toISOString();
+
+        if (existing) {
+          const { data, error: updateError } = await supabase
+            .from("applications")
+            .update({ stage, notes, updated_at: now })
+            .eq("id", existing.id)
+            .select("*")
+            .single();
+
+          if (updateError) throw updateError;
+          setApplications((prev) =>
+            prev.map((row) =>
+              row.id === existing.id ? (data as Application) : row
+            )
+          );
+          showTransientNotice("Tracker updated");
+        } else {
+          const { data, error: insertError } = await supabase
+            .from("applications")
+            .insert({ internship_id: internshipId, stage, notes, updated_at: now })
+            .select("*")
+            .single();
+
+          if (insertError) throw insertError;
+          setApplications((prev) => [data as Application, ...prev]);
+          showTransientNotice("Saved to My Tracker");
+        }
+      } finally {
+        setBusyIds((prev) => ({ ...prev, [internshipId]: false }));
+      }
+    },
+    [applicationsByInternshipId, showTransientNotice]
+  );
+
+  const handleRemoveApplication = useCallback(
+    async (applicationId: string) => {
+      const supabase = getSupabaseClient();
+      const { error: deleteError } = await supabase
+        .from("applications")
+        .delete()
+        .eq("id", applicationId);
+
+      if (deleteError) throw deleteError;
+      setApplications((prev) => prev.filter((row) => row.id !== applicationId));
+      showTransientNotice("Removed from tracker");
+    },
+    [showTransientNotice]
+  );
+
+  async function handleQuickSave(
+    event: React.MouseEvent,
+    internship: Internship
+  ) {
+    event.stopPropagation();
+    try {
+      await handleUpsertApplication(internship.id, "saved", null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not save internship."
+      );
+    }
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-8 sm:px-6 lg:px-8">
+      {/* Header */}
+      <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+            Internship Tracker
+          </h1>
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            Open roles, predictable hiring windows, and your personal
+            application pipeline in one local dashboard.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {inlineNotice && (
+            <span
+              role="status"
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-300"
+            >
+              {inlineNotice}
+            </span>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={loadData}
+            disabled={loading}
+          >
+            <RefreshCw
+              className={cn("size-3.5", loading && "animate-spin")}
+            />
+            Refresh
+          </Button>
+        </div>
+      </header>
+
+      {/* Error banner */}
+      {error && (
+        <div
+          role="alert"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <span>{error}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={loadData}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* 3-Tab Dashboard */}
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as TabValue)}
+        className="flex flex-1 flex-col gap-5"
+      >
+        <div className="border-b">
+          <TabsList variant="line" className="h-10 gap-4 px-0">
+            <TabsTrigger value="open" className="px-1 text-sm">
+              Open Now
+              <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                {openInternships.length}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="upcoming" className="px-1 text-sm">
+              Upcoming
+              <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                {cycles.length}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="tracker" className="px-1 text-sm">
+              My Tracker
+              <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                {trackedRows.length}
+              </span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        {/* TAB 1: OPEN NOW */}
+        <TabsContent value="open" className="space-y-4">
+          {/* Dynamic Filter Toolbar */}
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-1 flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search company, role, city..."
+                  aria-label="Search internships"
+                  className="h-8 bg-card pl-8 text-sm"
+                />
+              </div>
+
+              <Select
+                items={locationOptions}
+                value={locationFilter}
+                onValueChange={(value) => setLocationFilter(value ?? "all")}
+              >
+                <SelectTrigger
+                  aria-label="Filter by location"
+                  className="h-8 min-w-[148px] bg-card text-sm"
+                >
+                  <SelectValue placeholder="All locations" />
+                </SelectTrigger>
+                <SelectContent>
+                  {locationOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                items={domainOptions}
+                value={domainFilter}
+                onValueChange={(value) => setDomainFilter(value ?? "all")}
+              >
+                <SelectTrigger
+                  aria-label="Filter by domain"
+                  className="h-8 min-w-[140px] bg-card text-sm"
+                >
+                  <SelectValue placeholder="All domains" />
+                </SelectTrigger>
+                <SelectContent>
+                  {domainOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                items={VERIFICATION_ITEMS}
+                value={verificationFilter}
+                onValueChange={(value) =>
+                  setVerificationFilter((value as VerificationFilter) ?? "all")
+                }
+              >
+                <SelectTrigger
+                  aria-label="Filter by verification status"
+                  className="h-8 min-w-[140px] bg-card text-sm"
+                >
+                  <SelectValue placeholder="All statuses" />
+                </SelectTrigger>
+                <SelectContent>
+                  {VERIFICATION_ITEMS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              {hasActiveFilters && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearFilters}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" />
+                  Clear
+                </Button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+              <SlidersHorizontal className="size-3.5" />
+              <span>
+                Showing {filteredOpenInternships.length} of{" "}
+                {openInternships.length} open
+              </span>
+            </div>
+          </div>
+
+          {/* Open Internships Table */}
+          <div className="overflow-hidden rounded-lg border bg-card">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="w-[34%] pl-4">Company & Role</TableHead>
+                  <TableHead>Location</TableHead>
+                  <TableHead>Domain</TableHead>
+                  <TableHead>Stipend</TableHead>
+                  <TableHead>Verification</TableHead>
+                  <TableHead className="pr-4 text-right">Tracker</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {loading ? (
+                  Array.from({ length: 5 }).map((_, idx) => (
+                    <TableRow key={idx}>
+                      <TableCell className="pl-4 py-3.5">
+                        <Skeleton className="mb-1.5 h-4 w-28" />
+                        <Skeleton className="h-3.5 w-52" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-4 w-24" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-5 w-16 rounded-full" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-4 w-24" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-5 w-20 rounded-full" />
+                      </TableCell>
+                      <TableCell className="pr-4 text-right">
+                        <Skeleton className="ml-auto h-7 w-16" />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : filteredOpenInternships.length === 0 ? (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={6} className="py-12 text-center">
+                      <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
+                        <p className="text-sm font-medium text-foreground">
+                          {hasActiveFilters
+                            ? "No internships match your filters"
+                            : "No open internships indexed yet"}
+                        </p>
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                          {hasActiveFilters
+                            ? "Try broadening your search or resetting the location, domain, or verification filters."
+                            : "Run the Python collector in Milestone 3 to pull live listings into Supabase."}
+                        </p>
+                        {hasActiveFilters && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={clearFilters}
+                            className="mt-1"
+                          >
+                            Reset filters
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredOpenInternships.map((internship) => {
+                    const tracked = applicationsByInternshipId.get(
+                      internship.id
+                    );
+                    const isBusy = Boolean(busyIds[internship.id]);
+                    return (
+                      <TableRow
+                        key={internship.id}
+                        tabIndex={0}
+                        onClick={() => openDrawer(internship)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openDrawer(internship);
+                          }
+                        }}
+                        className="cursor-pointer transition-colors hover:bg-muted/45 focus-visible:bg-muted/50 focus-visible:outline-none"
+                      >
+                        <TableCell className="py-3 pl-4 align-middle">
+                          <div className="font-medium text-foreground">
+                            {internship.company}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {internship.role}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-sm text-foreground/90">
+                          {internship.location}
+                        </TableCell>
+                        <TableCell>
+                          {internship.domain ? (
+                            <Badge
+                              variant="secondary"
+                              className="rounded-md text-[11px] font-medium"
+                            >
+                              {internship.domain}
+                            </Badge>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              —
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-sm text-foreground/90 tabular-nums">
+                          {internship.stipend ?? (
+                            <span className="text-xs text-muted-foreground">
+                              Not listed
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <VerificationBadge
+                            status={internship.verification_status}
+                          />
+                        </TableCell>
+                        <TableCell className="pr-4 text-right">
+                          {tracked ? (
+                            <StageBadge stage={tracked.stage} />
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              disabled={isBusy}
+                              onClick={(e) => handleQuickSave(e, internship)}
+                            >
+                              <Bookmark className="size-3" />
+                              {isBusy ? "Saving..." : "Save"}
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </TabsContent>
+
+        {/* TAB 2: UPCOMING */}
+        <TabsContent value="upcoming" className="space-y-4">
+          {loading ? (
+            <div className="overflow-hidden rounded-lg border bg-card p-6 space-y-3">
+              <Skeleton className="h-4 w-48" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-3/4" />
+            </div>
+          ) : cycles.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed bg-card px-6 py-14 text-center">
+              <div className="mb-3 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                <CalendarClock className="size-5" />
+              </div>
+              <h2 className="text-sm font-semibold text-foreground">
+                No upcoming hiring cycles seeded yet
+              </h2>
+              <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+                Predictable big-company opening windows (for example, roles that
+                usually open in August or September) will appear here once the{" "}
+                <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
+                  historical_cycles
+                </code>{" "}
+                table is populated in Milestone 4.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-lg border bg-card">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="pl-4">Company</TableHead>
+                    <TableHead>Typical Opening Window</TableHead>
+                    <TableHead>Domain</TableHead>
+                    <TableHead>Notes</TableHead>
+                    <TableHead className="pr-4 text-right">Careers</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {cycles.map((cycle) => (
+                    <TableRow key={cycle.id}>
+                      <TableCell className="pl-4 font-medium text-foreground">
+                        {cycle.company}
+                      </TableCell>
+                      <TableCell className="text-sm tabular-nums">
+                        {cycle.typical_open_month}
+                      </TableCell>
+                      <TableCell>
+                        {cycle.domain ? (
+                          <Badge
+                            variant="secondary"
+                            className="rounded-md text-[11px]"
+                          >
+                            {cycle.domain}
+                          </Badge>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">
+                            —
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="max-w-sm truncate text-xs text-muted-foreground">
+                        {cycle.notes ?? "—"}
+                      </TableCell>
+                      <TableCell className="pr-4 text-right">
+                        {cycle.careers_url ? (
+                          <a
+                            href={cycle.careers_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
+                          >
+                            {getCompanyHostname(cycle.careers_url)}
+                            <ExternalLink className="size-3" />
+                          </a>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">
+                            —
+                          </span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* TAB 3: MY TRACKER */}
+        <TabsContent value="tracker" className="space-y-4">
+          {/* Inline stage filter pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { value: "all", label: "All" },
+                ...APPLICATION_STAGES.map((s) => ({
+                  value: s.value,
+                  label: s.label,
+                })),
+              ] as { value: StageFilter; label: string }[]
+            ).map((item) => {
+              const active = stageFilter === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => setStageFilter(item.value)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+                  )}
+                >
+                  <span>{item.label}</span>
+                  <span
+                    className={cn(
+                      "tabular-nums text-[11px]",
+                      active
+                        ? "text-primary-foreground/80"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    {stageCounts[item.value]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="overflow-hidden rounded-lg border bg-card">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="w-[32%] pl-4">Company & Role</TableHead>
+                  <TableHead>Location</TableHead>
+                  <TableHead>Stage</TableHead>
+                  <TableHead>Notes</TableHead>
+                  <TableHead className="pr-4 text-right">Updated</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {loading ? (
+                  Array.from({ length: 3 }).map((_, idx) => (
+                    <TableRow key={idx}>
+                      <TableCell className="pl-4 py-3.5">
+                        <Skeleton className="mb-1.5 h-4 w-28" />
+                        <Skeleton className="h-3.5 w-44" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-4 w-24" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-7 w-28" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="h-4 w-36" />
+                      </TableCell>
+                      <TableCell className="pr-4 text-right">
+                        <Skeleton className="ml-auto h-4 w-20" />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : filteredTrackedRows.length === 0 ? (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={5} className="py-12 text-center">
+                      <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
+                        <p className="text-sm font-medium text-foreground">
+                          {stageFilter === "all"
+                            ? "Your tracker is empty"
+                            : `No applications in ${stageFilter}`}
+                        </p>
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                          {stageFilter === "all"
+                            ? "Click Save on any listing in Open Now, or open a role drawer to track your progress and notes."
+                            : "Switch back to All stages to see your other tracked applications."}
+                        </p>
+                        {stageFilter === "all" ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setActiveTab("open")}
+                            className="mt-1"
+                          >
+                            Browse Open Now
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setStageFilter("all")}
+                            className="mt-1"
+                          >
+                            Show all stages
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredTrackedRows.map(({ application, internship }) => {
+                    const isBusy = Boolean(busyIds[internship.id]);
+                    return (
+                      <TableRow
+                        key={application.id}
+                        tabIndex={0}
+                        onClick={() => openDrawer(internship)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openDrawer(internship);
+                          }
+                        }}
+                        className="cursor-pointer transition-colors hover:bg-muted/45 focus-visible:bg-muted/50 focus-visible:outline-none"
+                      >
+                        <TableCell className="py-3 pl-4 align-middle">
+                          <div className="font-medium text-foreground">
+                            {internship.company}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {internship.role}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-sm text-foreground/90">
+                          {internship.location}
+                        </TableCell>
+                        <TableCell onClick={(e) => e.stopPropagation()}>
+                          <Select
+                            items={INLINE_STAGE_ITEMS}
+                            value={application.stage}
+                            disabled={isBusy}
+                            onValueChange={(value) => {
+                              if (!value) return;
+                              handleUpsertApplication(
+                                internship.id,
+                                value as ApplicationStage,
+                                application.notes
+                              ).catch((err) => {
+                                setError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Could not update stage."
+                                );
+                              });
+                            }}
+                          >
+                            <SelectTrigger
+                              aria-label={`Stage for ${internship.company}`}
+                              className="h-7 min-w-[124px] bg-card text-xs"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {INLINE_STAGE_ITEMS.map((item) => (
+                                <SelectItem key={item.value} value={item.value}>
+                                  {item.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </TableCell>
+                        <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
+                          {application.notes?.trim() || "Click row to add notes"}
+                        </TableCell>
+                        <TableCell className="pr-4 text-right text-xs text-muted-foreground tabular-nums">
+                          {formatShortDate(application.updated_at)}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      {/* Detail Side-Drawer */}
+      <InternshipDrawer
+        internship={selectedInternship}
+        application={selectedApplication}
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        onUpsertApplication={handleUpsertApplication}
+        onRemoveApplication={handleRemoveApplication}
+      />
+    </div>
+  );
+}
