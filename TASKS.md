@@ -20,10 +20,10 @@
 - [x] Verify layout and console errors using `chrome-devtools` / `playwright`.
 
 ## Milestone 3: Python Collector & Link Verifier
-- [ ] Create branch `task/m3-python-collector`.
-- [ ] Write modular Python script in `/scripts/fetch_internships.py` to pull from `SimplifyJobs/Summer2027-Internships` and `VikashPR/Global-Internship-List`.
-- [ ] Add 2-step link verification (`HTTP 200` + domain/ATS check) assigning `verified` or `not_verified`.
-- [ ] Upsert parsed listings into Supabase `internships` table.
+- [x] Create branch `task/m3-python-collector`.
+- [x] Write modular Python script in `/scripts/fetch_internships.py` to pull from `SimplifyJobs/Summer2027-Internships` and `VikashPR/Global-Internship-List`.
+- [x] Add 2-step link verification (`HTTP 200` + domain/ATS check) assigning `verified` or `not_verified`.
+- [x] Upsert parsed listings into Supabase `internships` table.
 
 ## Milestone 4: Historical "Upcoming" Tracker
 - [ ] Create branch `task/m4-historical-cycles`.

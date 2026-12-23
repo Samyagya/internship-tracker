@@ -577,15 +577,17 @@ export function DashboardClient() {
 
           {/* Open Internships Table */}
           <div className="overflow-hidden rounded-lg border bg-card">
-            <Table>
+            <Table className="lg:table-fixed">
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="w-[34%] pl-4">Company & Role</TableHead>
-                  <TableHead>Location</TableHead>
-                  <TableHead>Domain</TableHead>
-                  <TableHead>Stipend</TableHead>
-                  <TableHead>Verification</TableHead>
-                  <TableHead className="pr-4 text-right">Tracker</TableHead>
+                  <TableHead className="w-[32%] pl-4">Company & Role</TableHead>
+                  <TableHead className="w-[18%]">Location</TableHead>
+                  <TableHead className="w-[16%]">Domain</TableHead>
+                  <TableHead className="w-[13%]">Stipend</TableHead>
+                  <TableHead className="w-[12%]">Verification</TableHead>
+                  <TableHead className="w-[9%] pr-4 text-right">
+                    Tracker
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -660,7 +662,7 @@ export function DashboardClient() {
                         }}
                         className="cursor-pointer transition-colors hover:bg-muted/45 focus-visible:bg-muted/50 focus-visible:outline-none"
                       >
-                        <TableCell className="py-3 pl-4 align-middle">
+                        <TableCell className="py-3 pl-4 align-middle whitespace-normal break-words">
                           <div className="font-medium text-foreground">
                             {internship.company}
                           </div>
@@ -668,14 +670,15 @@ export function DashboardClient() {
                             {internship.role}
                           </div>
                         </TableCell>
-                        <TableCell className="text-sm text-foreground/90">
+                        <TableCell className="text-sm text-foreground/90 whitespace-normal break-words">
                           {internship.location}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="whitespace-normal">
                           {internship.domain ? (
                             <Badge
                               variant="secondary"
-                              className="rounded-md text-[11px] font-medium"
+                              title={internship.domain}
+                              className="max-w-full truncate rounded-md text-[11px] font-medium"
                             >
                               {internship.domain}
                             </Badge>
@@ -685,7 +688,7 @@ export function DashboardClient() {
                             </span>
                           )}
                         </TableCell>
-                        <TableCell className="text-sm text-foreground/90 tabular-nums">
+                        <TableCell className="text-sm text-foreground/90 whitespace-normal break-words tabular-nums">
                           {internship.stipend ?? (
                             <span className="text-xs text-muted-foreground">
                               Not listed
