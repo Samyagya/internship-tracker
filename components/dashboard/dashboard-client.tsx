@@ -5,6 +5,7 @@ import {
   Bookmark,
   CalendarClock,
   ExternalLink,
+  Mail,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -45,7 +46,9 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { InternshipDrawer } from "./internship-drawer";
+import { PasteEmailModal } from "./paste-email-modal";
 import { StageBadge, VerificationBadge } from "./status-badges";
+import type { ParsedEmailStatus } from "@/lib/email-parser";
 
 type TabValue = "open" | "upcoming" | "tracker";
 type VerificationFilter = "all" | "verified" | "not_verified";
@@ -83,6 +86,9 @@ export function DashboardClient() {
     string | null
   >(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Paste Email Text modal
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   // Busy row IDs for quick save/stage updates
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
@@ -383,6 +389,25 @@ export function DashboardClient() {
       showTransientNotice("Removed from tracker");
     },
     [showTransientNotice]
+  );
+
+  const handleApplyEmailStatus = useCallback(
+    async (
+      internshipId: string,
+      status: ParsedEmailStatus,
+      company: string
+    ) => {
+      const existing = applicationsByInternshipId.get(internshipId);
+      await handleUpsertApplication(
+        internshipId,
+        status,
+        existing?.notes ?? null
+      );
+      showTransientNotice(
+        `${company} marked ${status === "shortlisted" ? "Shortlisted" : "Rejected"}`
+      );
+    },
+    [applicationsByInternshipId, handleUpsertApplication, showTransientNotice]
   );
 
   async function handleQuickSave(
@@ -826,44 +851,56 @@ export function DashboardClient() {
 
         {/* TAB 3: MY TRACKER */}
         <TabsContent value="tracker" className="space-y-4">
-          {/* Inline stage filter pills */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { value: "all", label: "All" },
-                ...APPLICATION_STAGES.map((s) => ({
-                  value: s.value,
-                  label: s.label,
-                })),
-              ] as { value: StageFilter; label: string }[]
-            ).map((item) => {
-              const active = stageFilter === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  onClick={() => setStageFilter(item.value)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                    active
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
-                  )}
-                >
-                  <span>{item.label}</span>
-                  <span
+          {/* Inline stage filter pills + Paste Email Text action */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { value: "all", label: "All" },
+                  ...APPLICATION_STAGES.map((s) => ({
+                    value: s.value,
+                    label: s.label,
+                  })),
+                ] as { value: StageFilter; label: string }[]
+              ).map((item) => {
+                const active = stageFilter === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => setStageFilter(item.value)}
                     className={cn(
-                      "tabular-nums text-[11px]",
+                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                       active
-                        ? "text-primary-foreground/80"
-                        : "text-muted-foreground"
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
                     )}
                   >
-                    {stageCounts[item.value]}
-                  </span>
-                </button>
-              );
-            })}
+                    <span>{item.label}</span>
+                    <span
+                      className={cn(
+                        "tabular-nums text-[11px]",
+                        active
+                          ? "text-primary-foreground/80"
+                          : "text-muted-foreground"
+                      )}
+                    >
+                      {stageCounts[item.value]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setEmailModalOpen(true)}
+            >
+              <Mail className="size-3.5" />
+              Paste Email Text
+            </Button>
           </div>
 
           <div className="overflow-hidden rounded-lg border bg-card">
@@ -1023,6 +1060,14 @@ export function DashboardClient() {
         onOpenChange={setDrawerOpen}
         onUpsertApplication={handleUpsertApplication}
         onRemoveApplication={handleRemoveApplication}
+      />
+
+      {/* Paste Email Text Modal */}
+      <PasteEmailModal
+        open={emailModalOpen}
+        onOpenChange={setEmailModalOpen}
+        trackedRows={trackedRows}
+        onApplyStatus={handleApplyEmailStatus}
       />
     </div>
   );

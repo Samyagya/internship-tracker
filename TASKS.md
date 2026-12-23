@@ -31,6 +31,6 @@
 - [x] Wire the `Upcoming` tab to display upcoming windows sorted by month.
 
 ## Milestone 5: Simple Email Status Tracking (V1)
-- [ ] Create branch `task/m5-email-tracker`.
-- [ ] Add "Paste Email Text" modal in `My Tracker` tab.
-- [ ] Parse email snippet (regex first, optional local Ollama `qwen3:4b` fallback) to flip status to `Shortlisted` or `Rejected`.
+- [x] Create branch `task/m5-email-tracker`.
+- [x] Add "Paste Email Text" modal in `My Tracker` tab.
+- [x] Parse email snippet (regex first, optional local Ollama `qwen3:4b` fallback) to flip status to `Shortlisted` or `Rejected`.
