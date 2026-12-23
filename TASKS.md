@@ -1,9 +1,9 @@
 # Master Task Checklist
 
 ## Milestone 0: GitHub & Workspace Setup
-- [ ] Confirm `.gitignore` excludes `.env`, `.env.local`, and `mcp_config.json`.
-- [ ] Verify `AGENTS.md`, `PRD.md`, `ARCHITECTURE.md`, and `TASKS.md` are in repo root.
-- [ ] Initialize Git, create initial commit, and push to GitHub `main` branch.
+- [x] Confirm `.gitignore` excludes `.env`, `.env.local`, and `mcp_config.json`.
+- [x] Verify `AGENTS.md`, `PRD.md`, `ARCHITECTURE.md`, and `TASKS.md` are in repo root.
+- [x] Initialize Git, create initial commit, and push to GitHub `main` branch.
 
 ## Milestone 1: Next.js & Supabase Foundation
 - [ ] Create branch `task/m1-foundation`.
