@@ -6,11 +6,11 @@
 - [x] Initialize Git, create initial commit, and push to GitHub `main` branch.
 
 ## Milestone 1: Next.js & Supabase Foundation
-- [ ] Create branch `task/m1-foundation`.
-- [ ] Scaffold Next.js (App Router, TypeScript, Tailwind CSS) and initialize `shadcn/ui`.
-- [ ] Add `.env.example` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-- [ ] Create `internships`, `applications`, and `historical_cycles` tables in Supabase.
-- [ ] Seed 5 sample rows so UI can be tested immediately.
+- [x] Create branch `task/m1-foundation`.
+- [x] Scaffold Next.js (App Router, TypeScript, Tailwind CSS) and initialize `shadcn/ui`.
+- [x] Add `.env.example` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+- [x] Create `internships`, `applications`, and `historical_cycles` tables in Supabase.
+- [x] Seed 5 sample rows so UI can be tested immediately.
 
 ## Milestone 2: Dashboard UI
 - [ ] Create branch `task/m2-dashboard-ui`.

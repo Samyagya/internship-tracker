@@ -1,14 +1,17 @@
-# Agent Operating Rules (internship-tracker)
+<!-- BEGIN:nextjs-agent-rules -->
 
-- **Stack:** Next.js (App Router) + Tailwind CSS + shadcn/ui + Supabase (PostgreSQL) + standalone Python scripts in `/scripts`.
-- **Style & Workflow:**
-  - Always apply `ponytail` (no over-engineering; build the simplest working version).
-  - Always apply `caveman` (concise updates; no fluff).
-  - Use `context7` for up-to-date library syntax before writing Next.js, Tailwind, or Supabase code.
-  - Check `TASKS.md` before starting. Complete **one unchecked task at a time**, verify it works locally, check it off, and commit on a dedicated Git branch (`task/mX-...`).
-- **Security:**
-  - Never hardcode API keys or secrets. Never read, print, or commit `.env`, `.env.local`, or `mcp_config.json`.
-  - Keep `.env.example` updated with placeholder variable names only.
-- **Data Rules:**
-  - Show ALL internships by default (no hardcoded city or domain exclusions). Filtering happens strictly in the UI.
-  - Every fetched listing must have a `verification_status` (`verified` or `not_verified`).
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

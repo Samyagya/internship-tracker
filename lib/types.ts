@@ -1,0 +1,40 @@
+export type VerificationStatus = "verified" | "not_verified";
+export type InternshipStatus = "open" | "closed";
+export type ApplicationStage =
+  | "saved"
+  | "applied"
+  | "shortlisted"
+  | "rejected"
+  | "offer";
+
+export interface Internship {
+  id: string;
+  company: string;
+  role: string;
+  domain: string | null;
+  location: string;
+  stipend: string | null;
+  jd_summary: string | null;
+  apply_url: string;
+  source_repo: string;
+  verification_status: VerificationStatus;
+  status: InternshipStatus;
+  created_at: string;
+}
+
+export interface Application {
+  id: string;
+  internship_id: string;
+  stage: ApplicationStage;
+  notes: string | null;
+  updated_at: string;
+}
+
+export interface HistoricalCycle {
+  id: string;
+  company: string;
+  typical_open_month: string;
+  domain: string | null;
+  careers_url: string | null;
+  notes: string | null;
+}
