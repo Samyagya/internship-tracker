@@ -26,9 +26,9 @@
 - [x] Upsert parsed listings into Supabase `internships` table.
 
 ## Milestone 4: Historical "Upcoming" Tracker
-- [ ] Create branch `task/m4-historical-cycles`.
-- [ ] Seed `historical_cycles` with predictable big-company opening months.
-- [ ] Wire the `Upcoming` tab to display upcoming windows sorted by month.
+- [x] Create branch `task/m4-historical-cycles`.
+- [x] Seed `historical_cycles` with predictable big-company opening months.
+- [x] Wire the `Upcoming` tab to display upcoming windows sorted by month.
 
 ## Milestone 5: Simple Email Status Tracking (V1)
 - [ ] Create branch `task/m5-email-tracker`.

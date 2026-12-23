@@ -92,3 +92,41 @@ export function formatShortDate(iso: string): string {
     year: "numeric",
   });
 }
+
+const MONTH_ORDER: Record<string, number> = {
+  january: 1,
+  jan: 1,
+  february: 2,
+  feb: 2,
+  march: 3,
+  mar: 3,
+  april: 4,
+  apr: 4,
+  may: 5,
+  june: 6,
+  jun: 6,
+  july: 7,
+  jul: 7,
+  august: 8,
+  aug: 8,
+  september: 9,
+  sept: 9,
+  sep: 9,
+  october: 10,
+  oct: 10,
+  november: 11,
+  nov: 11,
+  december: 12,
+  dec: 12,
+};
+
+export function getMonthSortOrder(monthText: string): number {
+  const tokens = monthText.toLowerCase().match(/[a-z]+/g);
+  if (!tokens) return 99;
+  for (const token of tokens) {
+    if (token in MONTH_ORDER) {
+      return MONTH_ORDER[token];
+    }
+  }
+  return 99;
+}

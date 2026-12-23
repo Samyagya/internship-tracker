@@ -34,6 +34,7 @@ import {
   APPLICATION_STAGES,
   formatShortDate,
   getCompanyHostname,
+  getMonthSortOrder,
 } from "@/lib/constants";
 import { getSupabaseClient } from "@/lib/supabase";
 import type {
@@ -298,6 +299,16 @@ export function DashboardClient() {
   const selectedInternship = selectedInternshipId
     ? internshipsById.get(selectedInternshipId) ?? null
     : null;
+
+  const sortedCycles = useMemo(() => {
+    return [...cycles].sort((a, b) => {
+      const monthDiff =
+        getMonthSortOrder(a.typical_open_month) -
+        getMonthSortOrder(b.typical_open_month);
+      if (monthDiff !== 0) return monthDiff;
+      return a.company.localeCompare(b.company);
+    });
+  }, [cycles]);
   const selectedApplication = selectedInternshipId
     ? applicationsByInternshipId.get(selectedInternshipId) ?? null
     : null;
@@ -763,7 +774,7 @@ export function DashboardClient() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {cycles.map((cycle) => (
+                  {sortedCycles.map((cycle) => (
                     <TableRow key={cycle.id}>
                       <TableCell className="pl-4 font-medium text-foreground">
                         {cycle.company}
@@ -785,7 +796,7 @@ export function DashboardClient() {
                           </span>
                         )}
                       </TableCell>
-                      <TableCell className="max-w-sm truncate text-xs text-muted-foreground">
+                      <TableCell className="max-w-md whitespace-normal break-words text-xs text-muted-foreground">
                         {cycle.notes ?? "—"}
                       </TableCell>
                       <TableCell className="pr-4 text-right">
