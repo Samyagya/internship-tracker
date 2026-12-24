@@ -20,6 +20,22 @@ Instead of checking dozens of spreadsheets, GitHub repos, and career portals eve
 - **Detail Side Drawer:** Click any internship row to open a side panel with the job summary, stipend (if listed), date added, apply/source links, verification details, and your personal tracker stage and notes.
 - **Paste-Email Status Tracker:** In the **My Tracker** tab, click **Paste Email Text** and paste a recruiter email snippet. The app checks for common phrases first (instant regex matching) and can optionally fall back to a local AI model via Ollama (`qwen3:4b`) to automatically detect the company and update your status to **Shortlisted** or **Rejected**.
 
+### Current Scope: Where Listings Come From & Limitations (V1)
+
+#### Current Internship Sources
+Right now, `scripts/fetch_internships.py` pulls active listings from **two public GitHub repositories** (plus 5 sample rows and 20 historical company cycles from `supabase/seed.sql`):
+
+1. **[SimplifyJobs/Summer2027-Internships](https://github.com/SimplifyJobs/Summer2027-Internships)** (reads `.github/scripts/listings.json`) — fetches the **60 newest active listings by default** (`--limit-simplify 60`; pass `--limit-simplify 0` to fetch all).
+2. **[VikashPR/Global-Internship-List](https://github.com/VikashPR/Global-Internship-List)** (reads `Readme.md`) — fetches **all listed internships** (`--limit-vikash 0`).
+
+#### Current Limitations (V1)
+- **Single-user & local only:** Built for one person running locally on `localhost:3000`. There is no login/authentication, and Supabase row-level security is open for single-user use.
+- **No automatic background syncing:** You must run `python scripts/fetch_internships.py` manually whenever you want fresh listings.
+- **Only 2 GitHub sources:** It does not scrape LinkedIn, Indeed, Glassdoor, or company career sites directly—it relies on those two community-maintained GitHub lists.
+- **Automated link check can have false negatives:** Some valid company career pages block automated requests or use redirects, which can cause them to be tagged `Not Verified` even if the link works in your browser.
+- **Manual email updates only:** There is no automatic Gmail/inbox connection. You copy and paste email text into the modal, and auto-detection only sets **Shortlisted** or **Rejected** (not **Offer**) for applications already in **My Tracker**.
+- **Static upcoming list:** The **Upcoming** tab shows a seeded list of 20 major companies and their typical opening months (`supabase/seed.sql`), not live hiring alerts.
+
 ---
 
 ## 2. Tech Stack (Explained Simply)
