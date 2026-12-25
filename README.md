@@ -151,6 +151,15 @@ All 6 `--limit-*` flags default to `0` (uncapped), so every active listing from 
 6. **Update status from emails (`My Tracker`):** Click **Paste Email Text**, paste a recruiter email snippet, click parse, review the detected company and status, and apply the update.
 7. **Refresh listings anytime:** Run `python scripts/fetch_internships.py` (or `py scripts/fetch_internships.py`) in PowerShell whenever you want to pull newly posted internships (all 6 sources are uncapped by default; pass a positive number like `--limit-simplify 20` for quick tests).
 
+### Automated 12-Hour Sync (GitHub Actions)
+
+If you fork or host this repository on GitHub, [`.github/workflows/refresh-internships.yml`](.github/workflows/refresh-internships.yml) automatically runs `python scripts/fetch_internships.py` every 12 hours (`00:00` and `12:00` UTC / `05:30` and `17:30` IST) to keep Supabase up to date.
+
+1. **Add GitHub Secrets:** In your GitHub repository, go to **Settings** → **Secrets and variables** → **Actions** → **New repository secret**, and add:
+   - `NEXT_PUBLIC_SUPABASE_URL` — your Supabase Project URL.
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY` — your Supabase anon / publishable public key.
+2. **Trigger manually anytime:** Open the **Actions** tab in your GitHub repository, select **Refresh Internships**, and click **Run workflow**.
+
 ---
 
 ## 6. Folder Structure
