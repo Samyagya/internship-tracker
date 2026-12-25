@@ -157,6 +157,256 @@ class FetchInternshipsTests(unittest.TestCase):
         with patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
             self.assertEqual(fi.verify_url("https://boards.greenhouse.io/acme/jobs/1", "Acme"), "not_verified")
 
+    def test_parse_sarthzk_listings_filters_closed_sorts_and_maps_enrichment(self) -> None:
+        payload = json.dumps(
+            [
+                {
+                    "company": "ClosedCo",
+                    "title": "Old Intern",
+                    "status": "closed",
+                    "closed_at": "2026-11-27T12:00:00Z",
+                    "date_posted": "2026-12-20",
+                    "url": "https://boards.greenhouse.io/closed/jobs/1",
+                },
+                {
+                    "company": "EarlyCo",
+                    "title": "SWE Intern",
+                    "category": "swe",
+                    "status": "open",
+                    "closed_at": None,
+                    "date_posted": "2026-12-10",
+                    "locations": [],
+                    "is_remote": True,
+                    "url": "https://jobs.lever.co/early/1",
+                    "enrichment": {"stipend": "N/A", "term": "unknown"},
+                },
+                {
+                    "company": "Enterpret",
+                    "title": "ML Intern",
+                    "category": "data_ml",
+                    "status": "open",
+                    "closed_at": None,
+                    "date_posted": "2026-12-22",
+                    "locations": ["Bengaluru"],
+                    "is_remote": False,
+                    "url": "https://job-boards.greenhouse.io/enterpret/jobs/7723230003",
+                    "enrichment": {
+                        "stipend": "Competitive internship stipend.",
+                        "term": "six_month",
+                        "duration_months": 6,
+                        "degree": "B.Tech",
+                        "eligible_batches": ["2027"],
+                        "skills": ["Python", "LLMs"],
+                    },
+                },
+            ]
+        )
+        rows = fi.parse_sarthzk_listings(payload)
+        self.assertEqual([r["company"] for r in rows], ["Enterpret", "EarlyCo"])
+        self.assertEqual(rows[0]["domain"], "AI/ML/Data")
+        self.assertEqual(rows[0]["location"], "Bengaluru")
+        self.assertEqual(rows[0]["stipend"], "Competitive internship stipend.")
+        self.assertIn("Term: six month", rows[0]["jd_summary"])
+        self.assertIn("Skills: Python, LLMs", rows[0]["jd_summary"])
+        self.assertEqual(rows[0]["source_repo"], fi.SARTHZK_REPO)
+        self.assertEqual(rows[1]["location"], "Remote")
+        self.assertEqual(rows[1]["domain"], "Software")
+        self.assertIsNone(rows[1]["stipend"])
+
+    def test_parse_internscan_listings_supports_active_and_latest_schemas(self) -> None:
+        active_payload = json.dumps(
+            {
+                "version": "2.0.0",
+                "total_active": 2,
+                "jobs": [
+                    {
+                        "company": "CloudSEK",
+                        "title": "Security Researcher - Intern",
+                        "url": "https://job-boards.greenhouse.io/cloudsek/jobs/1",
+                        "locations": ["Bengaluru, Karnataka, India"],
+                        "country": "in",
+                        "region": "APAC",
+                        "category": "Security",
+                        "posted": "2026-12-21",
+                    },
+                    {
+                        "company": "Microsoft",
+                        "title": "Research Intern",
+                        "url": "https://apply.careers.microsoft.com/careers/job/2",
+                        "locations": [],
+                        "city_tag": "Cambridge / Oxford",
+                        "country": "uk",
+                        "region": "EMEA",
+                        "category": "AI/ML",
+                        "posted": "2026-12-24",
+                    },
+                    {
+                        "company": "BadLink",
+                        "title": "Invalid",
+                        "url": "ftp://invalid.example/1",
+                    },
+                ],
+            }
+        )
+        rows = fi.parse_internscan_listings(active_payload, limit=10)
+        self.assertEqual([r["company"] for r in rows], ["Microsoft", "CloudSEK"])
+        self.assertEqual(rows[0]["location"], "Cambridge / Oxford")
+        self.assertEqual(rows[0]["domain"], "AI/ML")
+        self.assertIn("Country: UK", rows[0]["jd_summary"])
+        self.assertEqual(rows[1]["source_repo"], fi.INTERNSCAN_REPO)
+
+        latest_payload = json.dumps(
+            {
+                "new_jobs": [
+                    {
+                        "company": "Alpha",
+                        "title": "SWE Intern",
+                        "url": "https://jobs.ashbyhq.com/alpha/1",
+                        "locations": ["NYC"],
+                        "posted": "2026-12-25",
+                    }
+                ],
+                "reopened_jobs": [
+                    {
+                        "company": "Beta",
+                        "title": "Data Intern",
+                        "url": "https://jobs.lever.co/beta/2",
+                        "locations": ["Austin"],
+                        "posted": "2026-12-24",
+                    },
+                    {
+                        "company": "Alpha",
+                        "title": "SWE Intern",
+                        "url": "https://jobs.ashbyhq.com/alpha/1",
+                        "locations": ["NYC"],
+                        "posted": "2026-12-25",
+                    },
+                ],
+            }
+        )
+        latest_rows = fi.parse_internscan_listings(latest_payload, limit=10)
+        self.assertEqual([r["company"] for r in latest_rows], ["Alpha", "Beta"])
+
+    def test_parse_searchtern_listings_filters_new_grad_and_formats_salary(self) -> None:
+        payload = json.dumps(
+            [
+                {
+                    "company": "NewGradCo",
+                    "role": "Junior Engineer",
+                    "location": "NYC",
+                    "link": "https://boards.greenhouse.io/ng/jobs/1",
+                    "job_type": "new_grad",
+                    "closed_at": None,
+                },
+                {
+                    "company": "ClosedInternCo",
+                    "role": "SWE Intern",
+                    "location": "SF",
+                    "link": "https://boards.greenhouse.io/ci/jobs/2",
+                    "job_type": "internship",
+                    "closed_at": "2026-12-20T00:00:00Z",
+                },
+                {
+                    "company": "Affirm",
+                    "role": "Software Engineer Intern",
+                    "location": "",
+                    "is_remote": "true",
+                    "link": "https://job-boards.greenhouse.io/affirm/jobs/8228810003",
+                    "job_type": "internship",
+                    "closed_at": None,
+                    "salary_min": 45,
+                    "salary_max": 55,
+                    "salary_currency": "usd",
+                    "category": "Software Engineering",
+                    "description": "Build **payments** infrastructure " + ("x" * 300),
+                    "source_posted_at": "2026-12-22T10:00:00Z",
+                },
+            ]
+        )
+        rows = fi.parse_searchtern_listings(payload)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["company"], "Affirm")
+        self.assertEqual(rows[0]["location"], "Remote")
+        self.assertEqual(rows[0]["stipend"], "USD 45-55")
+        self.assertEqual(rows[0]["domain"], "Software Engineering")
+        self.assertTrue(rows[0]["jd_summary"].endswith("..."))
+        self.assertLessEqual(len(rows[0]["jd_summary"]), 280)
+        self.assertEqual(rows[0]["source_repo"], fi.SEARCHTERN_REPO)
+
+    def test_parse_faang_markdown_parses_company_sections_and_sorts(self) -> None:
+        md = """
+# Software Engineering Internship Tracker
+
+| Company | Open internships |
+|---|---|
+| [Adobe](#adobe) | 1 |
+
+---
+
+## Adobe
+
+| Role | Category | Degree | Location | Posted | First seen |
+|---|---|---|---|---|---|
+| [2027 Intern - Research Scientist](https://adobe.wd5.myworkdayjobs.com/en-US/job/1) | AI/ML | — | London | 2026-11-13 | 2026-11-13 |
+
+## Airbnb
+
+| Role | Category | Degree | Location | Posted | First seen |
+|---|---|---|---|---|---|
+| [Data Science Intern (PhD)](https://careers.airbnb.com/positions/8506861) 🆕 | Data | PhD | San Francisco, CA | 2026-12-21 | 2026-12-21 |
+
+## How this works
+
+| Not | A | Job |
+|---|---|---|
+| [Ignored](https://example.com/ignored) | Software | — |
+"""
+        rows = fi.parse_faang_markdown(md, limit=10)
+        self.assertEqual([(r["company"], r["role"]) for r in rows], [
+            ("Airbnb", "Data Science Intern (PhD)"),
+            ("Adobe", "2027 Intern - Research Scientist"),
+        ])
+        self.assertEqual(rows[0]["domain"], "Data")
+        self.assertEqual(rows[0]["location"], "San Francisco, CA")
+        self.assertEqual(rows[0]["jd_summary"], "Degree: PhD | Posted: 2026-12-21")
+        self.assertEqual(rows[1]["jd_summary"], "Posted: 2026-11-13")
+        self.assertEqual(rows[0]["source_repo"], fi.FAANG_REPO)
+
+    def test_main_continues_when_one_source_fails(self) -> None:
+        responses = {
+            fi.SIMPLIFY_JSON_URL: json.dumps([
+                {
+                    "company_name": "Acme",
+                    "title": "SWE Intern",
+                    "active": True,
+                    "is_visible": True,
+                    "url": "https://boards.greenhouse.io/acme/jobs/1",
+                }
+            ]),
+            fi.VIKASH_README_URL: TimeoutError("timed out"),
+            fi.SARTHZK_JSON_URL: "[]",
+            fi.INTERNSCAN_JSON_URL: json.dumps({"jobs": []}),
+            fi.SEARCHTERN_JSON_URL: "[]",
+            fi.FAANG_README_URL: "",
+        }
+
+        def fake_get(url: str, timeout: int = 30) -> str:  # noqa: ARG001
+            val = responses[url]
+            if isinstance(val, Exception):
+                raise val
+            return val
+
+        with (
+            patch.object(fi, "http_get_text", side_effect=fake_get),
+            patch.object(
+                fi,
+                "verify_listings",
+                side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows],
+            ),
+        ):
+            rc = fi.main(["--dry-run"])
+        self.assertEqual(rc, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

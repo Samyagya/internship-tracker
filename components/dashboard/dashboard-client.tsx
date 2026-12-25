@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   Bookmark,
   CalendarClock,
@@ -226,11 +226,16 @@ export function DashboardClient() {
     ];
   }, [openInternships]);
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const filteredOpenInternships = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return openInternships.filter((item) => {
       if (locationFilter !== "all") {
-        if (item.location.trim().toLowerCase() !== locationFilter.toLowerCase()) {
+        const loc = item.location.trim().toLowerCase();
+        if (locationFilter.toLowerCase() === "remote") {
+          if (!/\bremote\b/i.test(loc)) return false;
+        } else if (loc !== locationFilter.toLowerCase()) {
           return false;
         }
       }
@@ -271,7 +276,7 @@ export function DashboardClient() {
     domainFilter,
     verificationFilter,
     stipendFilter,
-    searchQuery,
+    deferredSearchQuery,
   ]);
 
   const hasActiveFilters =

@@ -4,6 +4,10 @@
 Pulls active internships from:
   - SimplifyJobs/Summer2027-Internships (.github/scripts/listings.json)
   - VikashPR/Global-Internship-List (Readme.md)
+  - Sarthzk/internship-tracker (data/listings.json)
+  - vishnunandan555/internscan (api/active.json)
+  - KSaifStack/SearchTern-Listings (pages/priority.json)
+  - Emjumaev/FAANG-2027-Internships-Tracker (README.md)
 
 Uses only the Python standard library so it runs cleanly without extra setup.
 """
@@ -34,6 +38,37 @@ VIKASH_README_URL = (
     "https://raw.githubusercontent.com/VikashPR/Global-Internship-List/"
     "main/Readme.md"
 )
+
+SARTHZK_REPO = "Sarthzk/internship-tracker"
+SARTHZK_JSON_URL = (
+    "https://raw.githubusercontent.com/Sarthzk/internship-tracker/"
+    "main/data/listings.json"
+)
+
+INTERNSCAN_REPO = "vishnunandan555/internscan"
+INTERNSCAN_JSON_URL = "https://internscan.vercel.app/api/active.json"
+
+SEARCHTERN_REPO = "KSaifStack/SearchTern-Listings"
+SEARCHTERN_JSON_URL = (
+    "https://raw.githubusercontent.com/KSaifStack/SearchTern-Listings/"
+    "main/pages/priority.json"
+)
+
+FAANG_REPO = "Emjumaev/FAANG-2027-Internships-Tracker"
+FAANG_README_URL = (
+    "https://raw.githubusercontent.com/Emjumaev/FAANG-2027-Internships-Tracker/"
+    "main/README.md"
+)
+
+_SARTHZK_CATEGORY_MAP = {
+    "swe": "Software",
+    "data_ml": "AI/ML/Data",
+    "hardware": "Hardware",
+    "product": "Product",
+    "quant": "Quant",
+    "core": "Core Engineering",
+    "other": "General",
+}
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -177,6 +212,60 @@ def format_locations(locations: Any) -> str:
     if len(cleaned) == 2 and len(", ".join(cleaned)) <= 48:
         return ", ".join(cleaned)
     return f"{cleaned[0]} +{len(cleaned) - 1} more"
+
+
+def normalize_stipend(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    text = clean_text(str(raw))
+    if not text or text.lower() in ("-", "—", "n/a", "none", "null"):
+        return None
+    return text
+
+
+def _format_salary(salary_min: Any, salary_max: Any, currency: Any) -> str | None:
+    def _num_str(val: Any) -> str | None:
+        if val is None or isinstance(val, bool):
+            return None
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return None
+        return str(int(num)) if num.is_integer() else f"{num:.2f}".rstrip("0").rstrip(".")
+
+    low = _num_str(salary_min)
+    high = _num_str(salary_max)
+    if not low and not high:
+        return None
+    curr = clean_text(str(currency or "")).upper()
+    prefix = f"{curr} " if curr else ""
+    if low and high and low != high:
+        return f"{prefix}{low}-{high}"
+    return f"{prefix}{low or high}"
+
+
+def _build_listing(
+    *,
+    company: str,
+    role: str,
+    domain: str | None,
+    location: str,
+    stipend: str | None,
+    jd_summary: str | None,
+    apply_url: str,
+    source_repo: str,
+) -> dict[str, Any]:
+    return {
+        "company": company or "Unknown",
+        "role": role or "Internship",
+        "domain": domain,
+        "location": location or "Unspecified",
+        "stipend": stipend,
+        "jd_summary": jd_summary,
+        "apply_url": apply_url.strip(),
+        "source_repo": source_repo,
+        "status": "open",
+    }
 
 
 def normalize_domain(raw: str | None, default: str | None = None) -> str | None:
@@ -362,28 +451,320 @@ def parse_vikash_markdown(
             location = region or "Global"
             jd_summary = " | ".join(summary_parts) if summary_parts else None
 
-        if stipend and stipend.lower() in ("-", "n/a", "none"):
-            stipend_val = None
-        else:
-            stipend_val = stipend or None
+        stipend_val = normalize_stipend(stipend)
 
         results.append(
-            {
-                "company": company,
-                "role": role,
-                "domain": domain,
-                "location": location,
-                "stipend": stipend_val,
-                "jd_summary": jd_summary,
-                "apply_url": url,
-                "source_repo": source_repo,
-                "status": "open",
-            }
+            _build_listing(
+                company=company,
+                role=role,
+                domain=domain,
+                location=location,
+                stipend=stipend_val,
+                jd_summary=jd_summary,
+                apply_url=url,
+                source_repo=source_repo,
+            )
         )
         if limit > 0 and len(results) >= limit:
             break
 
     return results
+
+
+def parse_sarthzk_listings(
+    raw_json: str,
+    limit: int = 0,
+    source_repo: str = SARTHZK_REPO,
+) -> list[dict[str, Any]]:
+    """Parse open listings from Sarthzk/internship-tracker data/listings.json."""
+    items = json.loads(raw_json)
+    if not isinstance(items, list):
+        return []
+
+    active = [
+        item
+        for item in items
+        if isinstance(item, dict)
+        and item.get("status") == "open"
+        and not item.get("closed_at")
+        and isinstance(item.get("url"), str)
+        and is_http_url(item["url"])
+    ]
+    active.sort(
+        key=lambda x: (str(x.get("date_posted") or ""), str(x.get("first_seen") or "")),
+        reverse=True,
+    )
+    if limit > 0:
+        active = active[:limit]
+
+    results: list[dict[str, Any]] = []
+    for item in active:
+        company = clean_text(str(item.get("company") or "")) or "Unknown"
+        role = clean_text(str(item.get("title") or "")) or "Internship"
+        raw_cat = str(item.get("category") or "").strip().lower()
+        domain = _SARTHZK_CATEGORY_MAP.get(raw_cat) or normalize_domain(raw_cat, default="Software")
+        location = format_locations(item.get("locations"))
+        if location == "Unspecified" and item.get("is_remote") is True:
+            location = "Remote"
+
+        enrichment = item.get("enrichment") if isinstance(item.get("enrichment"), dict) else {}
+        stipend = normalize_stipend(enrichment.get("stipend"))
+
+        summary_parts: list[str] = []
+        term = clean_text(str(enrichment.get("term") or ""))
+        if term and term.lower() not in ("unknown", "n/a", "none"):
+            summary_parts.append(f"Term: {term.replace('_', ' ')}")
+        duration = enrichment.get("duration_months")
+        if duration:
+            summary_parts.append(f"Duration: {duration} months")
+        degree = clean_text(str(enrichment.get("degree") or ""))
+        if degree and degree.lower() not in ("n/a", "none", "null"):
+            summary_parts.append(f"Degree: {degree}")
+        batches = enrichment.get("eligible_batches")
+        if isinstance(batches, list):
+            clean_batches = [clean_text(str(b)) for b in batches if str(b).strip()]
+            if clean_batches:
+                summary_parts.append(f"Batches: {', '.join(clean_batches)}")
+        skills = enrichment.get("skills")
+        if isinstance(skills, list):
+            clean_skills = [clean_text(str(s)) for s in skills[:6] if str(s).strip()]
+            if clean_skills:
+                summary_parts.append(f"Skills: {', '.join(clean_skills)}")
+
+        results.append(
+            _build_listing(
+                company=company,
+                role=role,
+                domain=domain,
+                location=location,
+                stipend=stipend,
+                jd_summary=" | ".join(summary_parts) if summary_parts else None,
+                apply_url=item["url"],
+                source_repo=source_repo,
+            )
+        )
+    return results
+
+
+def parse_internscan_listings(
+    raw_json: str,
+    limit: int = 60,
+    source_repo: str = INTERNSCAN_REPO,
+) -> list[dict[str, Any]]:
+    """Parse active listings from internscan API (active.json or latest.json schema)."""
+    payload = json.loads(raw_json)
+    if isinstance(payload, list):
+        raw_items = payload
+    elif isinstance(payload, dict):
+        if isinstance(payload.get("jobs"), list):
+            raw_items = payload["jobs"]
+        else:
+            raw_items = [
+                *(payload.get("new_jobs") or []),
+                *(payload.get("reopened_jobs") or []),
+            ]
+    else:
+        return []
+
+    seen_urls: set[str] = set()
+    active: list[dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or not is_http_url(url):
+            continue
+        key = url.strip()
+        if key in seen_urls:
+            continue
+        seen_urls.add(key)
+        active.append(item)
+
+    active.sort(
+        key=lambda x: (str(x.get("posted") or ""), str(x.get("first_seen") or "")),
+        reverse=True,
+    )
+    if limit > 0:
+        active = active[:limit]
+
+    results: list[dict[str, Any]] = []
+    for item in active:
+        company = clean_text(str(item.get("company") or "")) or "Unknown"
+        role = clean_text(str(item.get("title") or "")) or "Internship"
+        domain = normalize_domain(item.get("category"), default="Software")
+        location = format_locations(item.get("locations"))
+        if location == "Unspecified" and item.get("city_tag"):
+            location = clean_text(str(item.get("city_tag"))) or "Unspecified"
+
+        summary_parts: list[str] = []
+        region = clean_text(str(item.get("region") or ""))
+        if region:
+            summary_parts.append(f"Region: {region}")
+        country = clean_text(str(item.get("country") or "")).upper()
+        if country:
+            summary_parts.append(f"Country: {country}")
+        posted = clean_text(str(item.get("posted") or ""))
+        if posted:
+            summary_parts.append(f"Posted: {posted}")
+
+        results.append(
+            _build_listing(
+                company=company,
+                role=role,
+                domain=domain,
+                location=location,
+                stipend=None,
+                jd_summary=" | ".join(summary_parts) if summary_parts else None,
+                apply_url=item["url"],
+                source_repo=source_repo,
+            )
+        )
+    return results
+
+
+def parse_searchtern_listings(
+    raw_json: str,
+    limit: int = 0,
+    source_repo: str = SEARCHTERN_REPO,
+) -> list[dict[str, Any]]:
+    """Parse active internship listings from SearchTern-Listings pages/priority.json."""
+    items = json.loads(raw_json)
+    if not isinstance(items, list):
+        return []
+
+    active = [
+        item
+        for item in items
+        if isinstance(item, dict)
+        and not item.get("closed_at")
+        and str(item.get("job_type") or "internship").strip().lower() == "internship"
+        and isinstance(item.get("link"), str)
+        and is_http_url(item["link"])
+    ]
+    active.sort(
+        key=lambda x: str(x.get("source_posted_at") or x.get("date") or ""),
+        reverse=True,
+    )
+    if limit > 0:
+        active = active[:limit]
+
+    results: list[dict[str, Any]] = []
+    for item in active:
+        company = clean_text(str(item.get("company") or "")) or "Unknown"
+        role = clean_text(str(item.get("role") or "")) or "Internship"
+        domain = normalize_domain(
+            item.get("category") or item.get("career_family"),
+            default="Software",
+        )
+        location = clean_text(str(item.get("location") or ""))
+        if not location:
+            is_remote = str(item.get("is_remote") or "").strip().lower() == "true" or item.get("is_remote") is True
+            location = "Remote" if is_remote else "Unspecified"
+
+        stipend = _format_salary(
+            item.get("salary_min"),
+            item.get("salary_max"),
+            item.get("salary_currency"),
+        )
+        desc = clean_text(str(item.get("description") or ""))
+        if len(desc) > 280:
+            desc = desc[:277].rstrip() + "..."
+
+        results.append(
+            _build_listing(
+                company=company,
+                role=role,
+                domain=domain,
+                location=location,
+                stipend=stipend,
+                jd_summary=desc or None,
+                apply_url=item["link"],
+                source_repo=source_repo,
+            )
+        )
+    return results
+
+
+def parse_faang_markdown(
+    markdown_text: str,
+    limit: int = 60,
+    source_repo: str = FAANG_REPO,
+) -> list[dict[str, Any]]:
+    """Parse company tables from Emjumaev/FAANG-2027-Internships-Tracker README.md."""
+    current_company = ""
+    in_table = False
+    parsed_rows: list[tuple[tuple[str, str], dict[str, Any]]] = []
+    lines = markdown_text.splitlines()
+
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("## "):
+            in_table = False
+            heading = clean_text(stripped[3:].strip())
+            current_company = "" if heading.lower() == "how this works" else heading
+            continue
+
+        if stripped.startswith("#"):
+            in_table = False
+            continue
+
+        if not current_company:
+            continue
+
+        if not stripped.startswith("|"):
+            in_table = False
+            continue
+
+        if not in_table:
+            if i + 1 < len(lines) and _is_separator_row(lines[i + 1]):
+                in_table = True
+            continue
+
+        if _is_separator_row(stripped):
+            continue
+
+        cells = _split_md_row(stripped)
+        if len(cells) < 2:
+            continue
+
+        match = MD_LINK_RE.search(cells[0])
+        if not match:
+            continue
+        url = match.group(2).strip()
+        if not is_http_url(url):
+            continue
+
+        role = clean_text(match.group(1)) or "Internship"
+        domain = normalize_domain(cells[1] if len(cells) > 1 else "", default="Software")
+        degree = clean_text(cells[2]) if len(cells) > 2 else ""
+        location = clean_text(cells[3]) if len(cells) > 3 else ""
+        if not location or location in ("—", "-", "N/A"):
+            location = "Unspecified"
+        posted = clean_text(cells[4]) if len(cells) > 4 else ""
+        first_seen = clean_text(cells[5]) if len(cells) > 5 else ""
+
+        summary_parts: list[str] = []
+        if degree and degree not in ("—", "-", "N/A"):
+            summary_parts.append(f"Degree: {degree}")
+        if posted and posted not in ("—", "-", "N/A"):
+            summary_parts.append(f"Posted: {posted}")
+
+        row = _build_listing(
+            company=current_company,
+            role=role,
+            domain=domain,
+            location=location,
+            stipend=None,
+            jd_summary=" | ".join(summary_parts) if summary_parts else None,
+            apply_url=url,
+            source_repo=source_repo,
+        )
+        parsed_rows.append(((posted, first_seen), row))
+
+    parsed_rows.sort(key=lambda pair: pair[0], reverse=True)
+    if limit > 0:
+        parsed_rows = parsed_rows[:limit]
+    return [row for _, row in parsed_rows]
 
 
 def _host_matches(host: str, domain: str) -> bool:
@@ -541,6 +922,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Max VikashPR listings to fetch (0 = all).",
     )
     parser.add_argument(
+        "--limit-sarthzk",
+        type=int,
+        default=0,
+        help="Max Sarthzk/internship-tracker listings to fetch (0 = all).",
+    )
+    parser.add_argument(
+        "--limit-internscan",
+        type=int,
+        default=60,
+        help="Max internscan active listings to fetch (newest first; 0 = all).",
+    )
+    parser.add_argument(
+        "--limit-searchtern",
+        type=int,
+        default=0,
+        help="Max SearchTern-Listings priority listings to fetch (0 = all).",
+    )
+    parser.add_argument(
+        "--limit-faang",
+        type=int,
+        default=60,
+        help="Max FAANG-2027-Internships-Tracker listings to fetch (newest first; 0 = all).",
+    )
+    parser.add_argument(
         "--workers",
         type=int,
         default=12,
@@ -560,21 +965,42 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _fetch_source(
+    repo_name: str,
+    url: str,
+    parser_fn: Any,
+    limit: int,
+    timeout: int = 30,
+) -> list[dict[str, Any]]:
+    print(f"Fetching {repo_name}...")
+    try:
+        raw = http_get_text(url, timeout=timeout)
+        rows = parser_fn(raw, limit=limit)
+        print(f"  Parsed {len(rows)} {repo_name} listings.")
+        return rows
+    except Exception as exc:
+        print(f"  Warning: failed to fetch {repo_name}: {exc}", file=sys.stderr)
+        return []
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     load_env()
 
-    print(f"Fetching {SIMPLIFY_REPO}...")
-    simplify_raw = http_get_text(SIMPLIFY_JSON_URL, timeout=30)
-    simplify_rows = parse_simplify_listings(simplify_raw, limit=args.limit_simplify)
-    print(f"  Parsed {len(simplify_rows)} active SimplifyJobs listings.")
+    sources = [
+        (SIMPLIFY_REPO, SIMPLIFY_JSON_URL, parse_simplify_listings, args.limit_simplify, 30),
+        (VIKASH_REPO, VIKASH_README_URL, parse_vikash_markdown, args.limit_vikash, 20),
+        (SARTHZK_REPO, SARTHZK_JSON_URL, parse_sarthzk_listings, args.limit_sarthzk, 30),
+        (INTERNSCAN_REPO, INTERNSCAN_JSON_URL, parse_internscan_listings, args.limit_internscan, 30),
+        (SEARCHTERN_REPO, SEARCHTERN_JSON_URL, parse_searchtern_listings, args.limit_searchtern, 30),
+        (FAANG_REPO, FAANG_README_URL, parse_faang_markdown, args.limit_faang, 30),
+    ]
 
-    print(f"Fetching {VIKASH_REPO}...")
-    vikash_raw = http_get_text(VIKASH_README_URL, timeout=20)
-    vikash_rows = parse_vikash_markdown(vikash_raw, limit=args.limit_vikash)
-    print(f"  Parsed {len(vikash_rows)} VikashPR listings.")
+    all_rows: list[dict[str, Any]] = []
+    for repo_name, url, parser_fn, limit, fetch_timeout in sources:
+        all_rows.extend(_fetch_source(repo_name, url, parser_fn, limit, timeout=fetch_timeout))
 
-    combined = deduplicate_listings(simplify_rows + vikash_rows)
+    combined = deduplicate_listings(all_rows)
     print(f"Verifying {len(combined)} unique URLs ({args.workers} workers, {args.timeout}s timeout)...")
     verified_rows = verify_listings(combined, max_workers=args.workers, timeout=args.timeout)
 

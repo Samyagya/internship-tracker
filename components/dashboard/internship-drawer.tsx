@@ -66,7 +66,7 @@ export function InternshipDrawer({
   onUpsertApplication,
   onRemoveApplication,
 }: InternshipDrawerProps) {
-  const bodyKey = `${internship?.id ?? "none"}-${application?.id ?? "none"}-${application?.notes ?? ""}`;
+  const bodyKey = `${internship?.id ?? "none"}-${application?.id ?? "none"}`;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
