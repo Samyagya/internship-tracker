@@ -18,7 +18,7 @@ Instead of checking dozens of spreadsheets, GitHub repos, and career portals eve
   2. It points to a real company career page or a known Applicant Tracking System (like Greenhouse, Lever, Ashby, or Workday) rather than a broken link or generic aggregator.
   - Listings that pass both checks get a **Verified** badge; others still appear with a **Not Verified** warning badge so you know to double-check them.
 - **Detail Side Drawer:** Click any internship row to open a side panel with the job summary, stipend (if listed), date added, apply/source links, verification details, and your personal tracker stage and notes.
-- **Paste-Email Status Tracker:** In the **My Tracker** tab, click **Paste Email Text** and paste a recruiter email snippet. The app checks for common phrases first (instant regex matching) and can optionally fall back to a local AI model via Ollama (`qwen3:4b`) to automatically detect the company and update your status to **Shortlisted** or **Rejected**.
+- **Paste-Email Status Tracker:** In the **My Tracker** tab, click **Paste Email Text** and paste a recruiter email snippet. The app checks for common phrases first (instant regex matching) and can optionally fall back to a local AI model via Ollama (`qwen3:4b`, 30,000 ms timeout) to automatically detect the company and update your status to **Shortlisted** or **Rejected**.
 
 ---
 
@@ -30,7 +30,7 @@ Instead of checking dozens of spreadsheets, GitHub repos, and career portals eve
 | **Tailwind CSS & shadcn/ui** | Styles the dashboard, tables, filters, badges, and drawers cleanly. | Free |
 | **Supabase** | Hosts your PostgreSQL database (`internships`, `applications`, `historical_cycles`) in the cloud. | Free tier (₹0) |
 | **Python (`/scripts`)** | Standalone script (`fetch_internships.py`) that downloads, verifies, and saves listings. Uses only Python's built-in library—no extra `pip` packages needed. | Free |
-| **Ollama (`qwen3:4b`, optional)** | Runs a small AI model locally on your PC to help parse tricky recruiter emails if simple keyword matching isn't sure. | Free (runs offline) |
+| **Ollama (`qwen3:4b`, optional)** | Runs a small AI model locally on your PC (30,000 ms timeout) to help parse tricky recruiter emails if simple keyword matching isn't sure. | Free (runs offline) |
 
 ---
 
@@ -83,29 +83,48 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=paste_your_anon_key_here
 OLLAMA_MODEL=qwen3:4b
 ```
 
-> **Note:** Never share `.env.local` or commit it to GitHub—it is already listed in `.gitignore`.
+> **Note:** Never share `.env.local` or commit it to GitHub—it is already listed in `.gitignore`. `.env.local` is the active environment file (it takes precedence over `.env` in both Next.js and `scripts/fetch_internships.py`), so avoid putting conflicting values in `.env`.
+>
+> **Security warning:** Do not deploy V1 publicly (for example, to Vercel) with the default open Supabase RLS policies in [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql)—anyone with your URL could read or modify the database.
 
 ### Step 3: Set up the Supabase database tables
 
 1. In your Supabase project dashboard, open **SQL Editor** from the left sidebar and click **New query**.
 2. Open [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql) from this folder, copy everything inside, paste it into the SQL Editor, and click **Run**.
-   - This creates the 3 tables: `internships`, `applications`, and `historical_cycles`.
+    - This creates the 3 tables: `internships`, `applications`, and `historical_cycles`.
 3. Click **New query** again, open [`supabase/seed.sql`](supabase/seed.sql), copy everything inside, paste it into the SQL Editor, and click **Run**.
-   - This adds 5 sample internships (so you can test the UI right away) and 20 predictable big-company opening windows for the **Upcoming** tab.
+    - This adds 5 sample internships (so you can test the UI right away) and 20 predictable big-company opening windows for the **Upcoming** tab.
 
 ### Step 4: Fetch and verify real internships
 
-Run the Python collector script to pull live listings from GitHub, verify their links, and save them to Supabase:
+Run the Python collector script to pull live listings from GitHub, verify their links, and save them to Supabase. It automatically loads `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from `.env.local` (falling back to `.env`, without overwriting already-set shell environment variables):
 
 ```powershell
 python scripts/fetch_internships.py
 ```
 
-Want to preview what it finds first without writing anything to Supabase? Run:
+*(If `python` isn't recognized on Windows, try `py scripts/fetch_internships.py` instead.)*
 
-```powershell
-python scripts/fetch_internships.py --dry-run
+With the default flags (`--limit-simplify 60`), you should see ~85 listings total, similar to:
+
+```text
+Fetching SimplifyJobs/Summer2027-Internships...
+  Parsed 60 active SimplifyJobs listings.
+Fetching VikashPR/Global-Internship-List...
+  Parsed 25 VikashPR listings.
+Verifying 85 unique URLs (12 workers, 8s timeout)...
+  verified=72, not_verified=13
+Upserted 85 rows into Supabase `internships`.
 ```
+
+- Want to fetch **all** SimplifyJobs listings instead of the newest 60? Pass `--limit-simplify 0`:
+  ```powershell
+  python scripts/fetch_internships.py --limit-simplify 0
+  ```
+- Want to preview what it finds first without writing anything to Supabase? Run:
+  ```powershell
+  python scripts/fetch_internships.py --dry-run
+  ```
 
 ---
 
@@ -120,7 +139,7 @@ python scripts/fetch_internships.py --dry-run
 4. **Inspect & track:** Click any row to open the **Detail Drawer** on the right. From there you can read the summary, open the apply link, set your application stage (`Saved`, `Applied`, `Shortlisted`, `Rejected`, `Offer`), and save notes.
 5. **Check hiring windows (`Upcoming`):** Switch to the **Upcoming** tab to see when major companies typically open applications each year.
 6. **Update status from emails (`My Tracker`):** Click **Paste Email Text**, paste a recruiter email snippet, click parse, review the detected company and status, and apply the update.
-7. **Refresh listings anytime:** Run `python scripts/fetch_internships.py` in PowerShell whenever you want to pull newly posted internships.
+7. **Refresh listings anytime:** Run `python scripts/fetch_internships.py` (or `py scripts/fetch_internships.py`) in PowerShell whenever you want to pull newly posted internships (~85 listings with defaults, or add `--limit-simplify 0` to fetch all SimplifyJobs listings).
 
 ---
 
@@ -158,8 +177,9 @@ internship-tracker/
 │   │   └── 001_init.sql            # Creates internships, applications, historical_cycles
 │   └── seed.sql                    # Seeds 5 sample internships + 20 historical cycles
 ├── .env.example                    # Template for your local environment variables
-├── AGENTS.md                       # Next.js agent rules
+├── AGENTS.md                       # Repo-wide agent workflow, stack, security, and branching rules
 ├── ARCHITECTURE.md                 # System layout and database schema notes
+├── LICENSE                         # MIT License
 ├── PRD.md                          # V1 product requirements
 ├── TASKS.md                        # Milestone checklist
 ├── components.json                 # shadcn/ui configuration
@@ -171,6 +191,10 @@ internship-tracker/
 ---
 
 ## 7. Roadmap / What's Next (V2)
+
+### Limitations (V1)
+
+- **Local-only security model:** Do not deploy V1 publicly (for example, to Vercel) with open Supabase RLS, since anyone with the URL could read or modify the database.
 
 V1 is intentionally built for a single local user at ₹0 cost. Planned V2 improvements include:
 
