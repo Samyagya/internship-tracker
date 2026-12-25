@@ -149,11 +149,28 @@ export function DashboardClient() {
 
   const fetchAll = useCallback(async () => {
     const supabase = getSupabaseClient();
-    const [internshipsRes, applicationsRes, cyclesRes] = await Promise.all([
-      supabase
-        .from("internships")
-        .select("*")
-        .order("created_at", { ascending: false }),
+    const INTERNSHIPS_BATCH_SIZE = 1000;
+
+    const fetchAllInternships = async () => {
+      const rows: Internship[] = [];
+      for (let from = 0; ; from += INTERNSHIPS_BATCH_SIZE) {
+        const { data, error: batchError } = await supabase
+          .from("internships")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .range(from, from + INTERNSHIPS_BATCH_SIZE - 1);
+
+        if (batchError) throw batchError;
+
+        const batch = (data ?? []) as Internship[];
+        rows.push(...batch);
+        if (batch.length < INTERNSHIPS_BATCH_SIZE) break;
+      }
+      return rows;
+    };
+
+    const [internshipsData, applicationsRes, cyclesRes] = await Promise.all([
+      fetchAllInternships(),
       supabase
         .from("applications")
         .select("*")
@@ -164,12 +181,11 @@ export function DashboardClient() {
         .order("company", { ascending: true }),
     ]);
 
-    if (internshipsRes.error) throw internshipsRes.error;
     if (applicationsRes.error) throw applicationsRes.error;
     if (cyclesRes.error) throw cyclesRes.error;
 
     return {
-      internships: (internshipsRes.data ?? []) as Internship[],
+      internships: internshipsData,
       applications: (applicationsRes.data ?? []) as Application[],
       cycles: (cyclesRes.data ?? []) as HistoricalCycle[],
     };
