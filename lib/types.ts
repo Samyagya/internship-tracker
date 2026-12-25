@@ -1,5 +1,6 @@
 export type VerificationStatus = "verified" | "not_verified";
 export type InternshipStatus = "open" | "closed";
+export type StipendCategory = "paid" | "unpaid" | "not_revealed";
 export type ApplicationStage =
   | "saved"
   | "applied"

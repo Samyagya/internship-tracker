@@ -1,4 +1,8 @@
-import type { ApplicationStage, VerificationStatus } from "@/lib/types";
+import type {
+  ApplicationStage,
+  StipendCategory,
+  VerificationStatus,
+} from "@/lib/types";
 
 export const APPLICATION_STAGES: {
   value: ApplicationStage;
@@ -129,4 +133,35 @@ export function getMonthSortOrder(monthText: string): number {
     }
   }
   return 99;
+}
+
+const NOT_REVEALED_STIPEND_PATTERN =
+  /^(?:n\/?a|not\s+(?:disclosed|specified|listed|revealed|mentioned|available|provided)|undisclosed|unspecified|unknown|tbd|tba|none|nil|varies(?:\s*\([^)]*\))?|variable|depends|competitive|[-–—?]+)$/i;
+
+const UNPAID_KEYWORD_PATTERN =
+  /\b(?:unpaid|volunteer|no\s+(?:stipend|pay|compensation)|without\s+stipend|zero\s+stipend|non[- ]?paid|credit\s+only)\b/i;
+
+const ZERO_AMOUNT_PATTERN =
+  /^(?:[$₹€£]|\b(?:usd|inr|eur|gbp|rs\.?))\s*0+(?:[.,]0+)?(?![\d.,]*[1-9])(?:\s*(?:\/.*|per\s+.*|month|mo|week|wk|yr|year|hr|hour|total|stipend))?$/i;
+
+const PAID_STIPEND_PATTERN =
+  /[1-9]|[$₹€£]|\b(?:usd|inr|eur|gbp|rs\.?|paid|stipend|salary|compensation)\b/i;
+
+export function getStipendCategory(
+  stipend: string | null | undefined
+): StipendCategory {
+  const normalized = stipend?.trim() ?? "";
+  if (!normalized || NOT_REVEALED_STIPEND_PATTERN.test(normalized)) {
+    return "not_revealed";
+  }
+  if (
+    UNPAID_KEYWORD_PATTERN.test(normalized) ||
+    ZERO_AMOUNT_PATTERN.test(normalized)
+  ) {
+    return "unpaid";
+  }
+  if (PAID_STIPEND_PATTERN.test(normalized)) {
+    return "paid";
+  }
+  return "not_revealed";
 }
