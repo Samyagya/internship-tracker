@@ -12,7 +12,7 @@ Instead of checking dozens of spreadsheets, GitHub repos, and career portals eve
   - **Open Now:** Active internship listings pulled from 6 public sources (`SimplifyJobs/Summer2027-Internships`, `VikashPR/Global-Internship-List`, `Sarthzk/internship-tracker`, `vishnunandan555/internscan`, `KSaifStack/SearchTern-Listings`, and `Emjumaev/FAANG-2027-Internships-Tracker`).
   - **Upcoming:** Predictable hiring windows for major companies (for example, when Google, Microsoft, or Goldman Sachs usually open applications each year), sorted by month so you never miss a cycle.
   - **My Tracker:** Your personal application board with stages (`Saved`, `Applied`, `Shortlisted`, `Rejected`, `Offer`) and personal notes.
-- **Show All by Default + Dynamic Filters:** Every listing is visible right away. Narrow them down anytime using the search bar and **Location**, **Domain**, **Verification**, and **Compensation** (`All`, `Paid`, `Unpaid`) dropdowns. Listings with unlisted or undisclosed stipends are included in both **Paid** and **Unpaid**.
+- **Show All by Default + Dynamic Filters + Pagination:** Every active listing is loaded and searchable/filterable across the full list in memory using the search bar and **Location**, **Domain**, **Verification**, and **Compensation** (`All`, `Paid`, `Unpaid`) dropdowns. Listings with unlisted or undisclosed stipends are included in both **Paid** and **Unpaid**. **Open Now** paginates rendered rows to **50 per page** with a `Showing X–Y of Z` bar and automatically resets to Page 1 whenever search text or any filter changes.
 - **2-Step Link Verification (`Verified` vs. `Not Verified`):** Before saving listings, the Python fetcher checks each link to make sure:
   1. The page actually loads (`HTTP 200`).
   2. It points to a real company career page or a known Applicant Tracking System (like Greenhouse, Lever, Ashby, or Workday) rather than a broken link or generic aggregator.
@@ -25,12 +25,12 @@ Instead of checking dozens of spreadsheets, GitHub repos, and career portals eve
 #### Current Internship Sources
 Right now, `scripts/fetch_internships.py` pulls active listings from **6 public sources** (5 GitHub repositories + 1 public no-auth JSON API, plus 5 sample rows and 20 historical company cycles from `supabase/seed.sql`), and skips any failing source gracefully so the rest still complete:
 
-1. **[SimplifyJobs/Summer2027-Internships](https://github.com/SimplifyJobs/Summer2027-Internships)** (reads `dev/.github/scripts/listings.json`) — fetches the **60 newest active listings by default** (`--limit-simplify 60`; pass `0` to fetch all).
+1. **[SimplifyJobs/Summer2027-Internships](https://github.com/SimplifyJobs/Summer2027-Internships)** (reads `dev/.github/scripts/listings.json`) — fetches **all active listings by default** (`--limit-simplify 0`; pass a number like `20` to cap for quick tests).
 2. **[VikashPR/Global-Internship-List](https://github.com/VikashPR/Global-Internship-List)** (reads `main/Readme.md`) — fetches **all listed internships** (`--limit-vikash 0`).
 3. **[Sarthzk/internship-tracker](https://github.com/Sarthzk/internship-tracker)** (reads `main/data/listings.json`) — fetches **all open listings** (`--limit-sarthzk 0`).
-4. **[vishnunandan555/internscan](https://github.com/vishnunandan555/internscan)** (reads `https://internscan.vercel.app/api/active.json`) — fetches the **60 newest active listings by default** (`--limit-internscan 60`; pass `0` to fetch all).
+4. **[vishnunandan555/internscan](https://github.com/vishnunandan555/internscan)** (reads `https://internscan.vercel.app/api/active.json`) — fetches **all active listings by default** (`--limit-internscan 0`; pass a number like `20` to cap for quick tests).
 5. **[KSaifStack/SearchTern-Listings](https://github.com/KSaifStack/SearchTern-Listings)** (reads `main/pages/priority.json`) — fetches **all active priority internship listings** (`--limit-searchtern 0`).
-6. **[Emjumaev/FAANG-2027-Internships-Tracker](https://github.com/Emjumaev/FAANG-2027-Internships-Tracker)** (reads `main/README.md`) — fetches the **60 newest active listings by default** (`--limit-faang 60`; pass `0` to fetch all).
+6. **[Emjumaev/FAANG-2027-Internships-Tracker](https://github.com/Emjumaev/FAANG-2027-Internships-Tracker)** (reads `main/README.md`) — fetches **all active listings by default** (`--limit-faang 0`; pass a number like `20` to cap for quick tests).
 
 #### Current Limitations (V1)
 - **Single-user & local only:** Built for one person running locally on `localhost:3000`. There is no login/authentication, and Supabase row-level security is open for single-user use.
@@ -125,29 +125,11 @@ python scripts/fetch_internships.py
 
 *(If `python` isn't recognized on Windows, try `py scripts/fetch_internships.py` instead.)*
 
-With the default flags (`--limit-simplify 60`, `--limit-internscan 60`, `--limit-faang 60`, and `0` for the others), you should see ~440 unique listings total, similar to:
+All 6 `--limit-*` flags default to `0` (uncapped), so every active listing from all 6 sources is fetched, deduplicated, verified, and upserted.
 
-```text
-Fetching SimplifyJobs/Summer2027-Internships...
-  Parsed 60 SimplifyJobs/Summer2027-Internships listings.
-Fetching VikashPR/Global-Internship-List...
-  Parsed 144 VikashPR/Global-Internship-List listings.
-Fetching Sarthzk/internship-tracker...
-  Parsed 90 Sarthzk/internship-tracker listings.
-Fetching vishnunandan555/internscan...
-  Parsed 60 vishnunandan555/internscan listings.
-Fetching KSaifStack/SearchTern-Listings...
-  Parsed 33 KSaifStack/SearchTern-Listings listings.
-Fetching Emjumaev/FAANG-2027-Internships-Tracker...
-  Parsed 60 Emjumaev/FAANG-2027-Internships-Tracker listings.
-Verifying 442 unique URLs (12 workers, 8s timeout)...
-  verified=241, not_verified=201
-Upserted 442 rows into Supabase `internships`.
-```
-
-- Want to fetch **all** SimplifyJobs listings instead of the newest 60? Pass `--limit-simplify 0`:
+- Want a faster test run with a smaller sample? Pass a custom cap to any flag, for example:
   ```powershell
-  python scripts/fetch_internships.py --limit-simplify 0
+  python scripts/fetch_internships.py --limit-simplify 20 --limit-internscan 20 --limit-faang 20
   ```
 - Want to preview what it finds first without writing anything to Supabase? Run:
   ```powershell
@@ -163,11 +145,11 @@ Upserted 442 rows into Supabase `internships`.
    npm run dev
    ```
 2. **Open the dashboard:** Visit [http://localhost:3000](http://localhost:3000) in your browser.
-3. **Browse & filter (`Open Now`):** All internships load by default. Use the search box or the **Location**, **Domain**, **Verification**, and **Compensation** (`All`, `Paid`, `Unpaid` — with undisclosed stipends kept in both) dropdowns to narrow down results.
+3. **Browse & filter (`Open Now`):** All internships load in memory and render **50 rows per page** with `Previous`, page buttons, and `Next`. Use the search box or the **Location**, **Domain**, **Verification**, and **Compensation** (`All`, `Paid`, `Unpaid` — with undisclosed stipends kept in both) dropdowns to narrow down across all listings; changing any filter resets back to Page 1.
 4. **Inspect & track:** Click any row to open the **Detail Drawer** on the right. From there you can read the summary, open the apply link, set your application stage (`Saved`, `Applied`, `Shortlisted`, `Rejected`, `Offer`), and save notes.
 5. **Check hiring windows (`Upcoming`):** Switch to the **Upcoming** tab to see when major companies typically open applications each year.
 6. **Update status from emails (`My Tracker`):** Click **Paste Email Text**, paste a recruiter email snippet, click parse, review the detected company and status, and apply the update.
-7. **Refresh listings anytime:** Run `python scripts/fetch_internships.py` (or `py scripts/fetch_internships.py`) in PowerShell whenever you want to pull newly posted internships (~440 unique listings with defaults, or pass `0` to any `--limit-*` flag to fetch all).
+7. **Refresh listings anytime:** Run `python scripts/fetch_internships.py` (or `py scripts/fetch_internships.py`) in PowerShell whenever you want to pull newly posted internships (all 6 sources are uncapped by default; pass a positive number like `--limit-simplify 20` for quick tests).
 
 ---
 
@@ -185,7 +167,7 @@ internship-tracker/
 │   └── page.tsx                    # Main dashboard entry page
 ├── components/
 │   ├── dashboard/
-│   │   ├── dashboard-client.tsx    # 3-tab dashboard, filters, and table views
+│   │   ├── dashboard-client.tsx    # 3-tab dashboard, filters, pagination, and table views
 │   │   ├── internship-drawer.tsx   # Side panel for job details, stage, and notes
 │   │   ├── paste-email-modal.tsx   # Modal to parse pasted recruiter emails
 │   │   └── status-badges.tsx       # Verified / Not Verified & stage badges

@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   CalendarClock,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Mail,
+  MoreHorizontal,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -68,6 +71,45 @@ const STIPEND_ITEMS = [
   { value: "unpaid", label: "Unpaid" },
 ];
 
+const OPEN_PAGE_SIZE = 50;
+
+function getPaginationItems(
+  currentPage: number,
+  totalPages: number
+): (number | "ellipsis")[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, index) => index + 1);
+  }
+
+  let left = Math.max(2, currentPage - 1);
+  let right = Math.min(totalPages - 1, currentPage + 1);
+
+  if (currentPage <= 3) {
+    left = 2;
+    right = Math.min(totalPages - 1, 4);
+  } else if (currentPage >= totalPages - 2) {
+    left = Math.max(2, totalPages - 3);
+    right = totalPages - 1;
+  }
+
+  const items: (number | "ellipsis")[] = [1];
+  if (left > 3) {
+    items.push("ellipsis");
+  } else if (left === 3) {
+    items.push(2);
+  }
+  for (let page = left; page <= right; page += 1) {
+    items.push(page);
+  }
+  if (right < totalPages - 2) {
+    items.push("ellipsis");
+  } else if (right === totalPages - 2) {
+    items.push(totalPages - 1);
+  }
+  items.push(totalPages);
+  return items;
+}
+
 const INLINE_STAGE_ITEMS = APPLICATION_STAGES.map((stage) => ({
   value: stage.value,
   label: stage.label,
@@ -89,6 +131,8 @@ export function DashboardClient() {
     useState<VerificationFilter>("all");
   const [stipendFilter, setStipendFilter] = useState<StipendFilter>("all");
   const [stageFilter, setStageFilter] = useState<StageFilter>("all");
+  const [currentPage, setCurrentPage] = useState(1);
+  const openTableRef = useRef<HTMLDivElement>(null);
 
   // Detail drawer
   const [selectedInternshipId, setSelectedInternshipId] = useState<
@@ -286,12 +330,52 @@ export function DashboardClient() {
     verificationFilter !== "all" ||
     stipendFilter !== "all";
 
+  const totalOpenPages = Math.max(
+    1,
+    Math.ceil(filteredOpenInternships.length / OPEN_PAGE_SIZE)
+  );
+  const safeCurrentPage = Math.min(currentPage, totalOpenPages);
+  const pageStartIndex = (safeCurrentPage - 1) * OPEN_PAGE_SIZE;
+  const paginatedOpenInternships = useMemo(
+    () =>
+      filteredOpenInternships.slice(
+        pageStartIndex,
+        pageStartIndex + OPEN_PAGE_SIZE
+      ),
+    [filteredOpenInternships, pageStartIndex]
+  );
+  const pageRangeStart =
+    filteredOpenInternships.length === 0 ? 0 : pageStartIndex + 1;
+  const pageRangeEnd = Math.min(
+    pageStartIndex + OPEN_PAGE_SIZE,
+    filteredOpenInternships.length
+  );
+  const paginationItems = useMemo(
+    () => getPaginationItems(safeCurrentPage, totalOpenPages),
+    [safeCurrentPage, totalOpenPages]
+  );
+
+  function goToPage(page: number) {
+    const nextPage = Math.min(Math.max(1, page), totalOpenPages);
+    setCurrentPage(nextPage);
+    if (openTableRef.current) {
+      const rect = openTableRef.current.getBoundingClientRect();
+      if (rect.top < 0) {
+        openTableRef.current.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+    }
+  }
+
   function clearFilters() {
     setSearchQuery("");
     setLocationFilter("all");
     setDomainFilter("all");
     setVerificationFilter("all");
     setStipendFilter("all");
+    setCurrentPage(1);
   }
 
   const trackedRows = useMemo(() => {
@@ -542,7 +626,10 @@ export function DashboardClient() {
                 <Input
                   type="search"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
                   placeholder="Search company, role..."
                   aria-label="Search internships"
                   className="h-8 bg-card pl-8 text-sm"
@@ -552,7 +639,10 @@ export function DashboardClient() {
               <Select
                 items={locationOptions}
                 value={locationFilter}
-                onValueChange={(value) => setLocationFilter(value ?? "all")}
+                onValueChange={(value) => {
+                  setLocationFilter(value ?? "all");
+                  setCurrentPage(1);
+                }}
               >
                 <SelectTrigger
                   aria-label="Filter by location"
@@ -572,7 +662,10 @@ export function DashboardClient() {
               <Select
                 items={domainOptions}
                 value={domainFilter}
-                onValueChange={(value) => setDomainFilter(value ?? "all")}
+                onValueChange={(value) => {
+                  setDomainFilter(value ?? "all");
+                  setCurrentPage(1);
+                }}
               >
                 <SelectTrigger
                   aria-label="Filter by domain"
@@ -592,9 +685,10 @@ export function DashboardClient() {
               <Select
                 items={STIPEND_ITEMS}
                 value={stipendFilter}
-                onValueChange={(value) =>
-                  setStipendFilter((value as StipendFilter) ?? "all")
-                }
+                onValueChange={(value) => {
+                  setStipendFilter((value as StipendFilter) ?? "all");
+                  setCurrentPage(1);
+                }}
               >
                 <SelectTrigger
                   aria-label="Filter by compensation"
@@ -614,9 +708,10 @@ export function DashboardClient() {
               <Select
                 items={VERIFICATION_ITEMS}
                 value={verificationFilter}
-                onValueChange={(value) =>
-                  setVerificationFilter((value as VerificationFilter) ?? "all")
-                }
+                onValueChange={(value) => {
+                  setVerificationFilter((value as VerificationFilter) ?? "all");
+                  setCurrentPage(1);
+                }}
               >
                 <SelectTrigger
                   aria-label="Filter by verification status"
@@ -657,7 +752,10 @@ export function DashboardClient() {
           </div>
 
           {/* Open Internships Table */}
-          <div className="overflow-hidden rounded-lg border bg-card">
+          <div
+            ref={openTableRef}
+            className="scroll-mt-4 overflow-hidden rounded-lg border bg-card"
+          >
             <Table className="lg:table-fixed">
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -725,7 +823,7 @@ export function DashboardClient() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filteredOpenInternships.map((internship) => {
+                  paginatedOpenInternships.map((internship) => {
                     const tracked = applicationsByInternshipId.get(
                       internship.id
                     );
@@ -804,6 +902,78 @@ export function DashboardClient() {
               </TableBody>
             </Table>
           </div>
+
+          {/* Pagination Bar */}
+          {!loading && filteredOpenInternships.length > 0 && (
+            <div className="flex flex-col items-center justify-between gap-3 pt-1 sm:flex-row">
+              <p className="text-xs text-muted-foreground tabular-nums">
+                Showing{" "}
+                <span className="font-medium text-foreground">
+                  {pageRangeStart}–{pageRangeEnd}
+                </span>{" "}
+                of{" "}
+                <span className="font-medium text-foreground">
+                  {filteredOpenInternships.length}
+                </span>
+              </p>
+
+              <nav
+                aria-label="Open internships pagination"
+                className="flex flex-wrap items-center justify-center gap-1"
+              >
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => goToPage(safeCurrentPage - 1)}
+                  disabled={safeCurrentPage <= 1}
+                  aria-label="Go to previous page"
+                  className="bg-card"
+                >
+                  <ChevronLeft className="size-3.5" />
+                  <span>Previous</span>
+                </Button>
+
+                {paginationItems.map((item, idx) =>
+                  item === "ellipsis" ? (
+                    <span
+                      key={`ellipsis-${idx}`}
+                      aria-hidden="true"
+                      className="flex size-7 items-center justify-center text-muted-foreground"
+                    >
+                      <MoreHorizontal className="size-3.5" />
+                    </span>
+                  ) : (
+                    <Button
+                      key={item}
+                      type="button"
+                      variant={item === safeCurrentPage ? "default" : "ghost"}
+                      size="icon-sm"
+                      onClick={() => goToPage(item)}
+                      aria-label={`Page ${item}`}
+                      aria-current={item === safeCurrentPage ? "page" : undefined}
+                      className="tabular-nums text-xs"
+                    >
+                      {item}
+                    </Button>
+                  )
+                )}
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => goToPage(safeCurrentPage + 1)}
+                  disabled={safeCurrentPage >= totalOpenPages}
+                  aria-label="Go to next page"
+                  className="bg-card"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="size-3.5" />
+                </Button>
+              </nav>
+            </div>
+          )}
         </TabsContent>
 
         {/* TAB 2: UPCOMING */}

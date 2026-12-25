@@ -286,7 +286,7 @@ def normalize_domain(raw: str | None, default: str | None = None) -> str | None:
 
 def parse_simplify_listings(
     raw_json: str,
-    limit: int = 60,
+    limit: int = 0,
     source_repo: str = SIMPLIFY_REPO,
 ) -> list[dict[str, Any]]:
     """Parse active, visible listings from SimplifyJobs listings.json."""
@@ -548,7 +548,7 @@ def parse_sarthzk_listings(
 
 def parse_internscan_listings(
     raw_json: str,
-    limit: int = 60,
+    limit: int = 0,
     source_repo: str = INTERNSCAN_REPO,
 ) -> list[dict[str, Any]]:
     """Parse active listings from internscan API (active.json or latest.json schema)."""
@@ -687,7 +687,7 @@ def parse_searchtern_listings(
 
 def parse_faang_markdown(
     markdown_text: str,
-    limit: int = 60,
+    limit: int = 0,
     source_repo: str = FAANG_REPO,
 ) -> list[dict[str, Any]]:
     """Parse company tables from Emjumaev/FAANG-2027-Internships-Tracker README.md."""
@@ -912,7 +912,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--limit-simplify",
         type=int,
-        default=60,
+        default=0,
         help="Max active SimplifyJobs listings to fetch (newest first; 0 = all).",
     )
     parser.add_argument(
@@ -930,7 +930,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--limit-internscan",
         type=int,
-        default=60,
+        default=0,
         help="Max internscan active listings to fetch (newest first; 0 = all).",
     )
     parser.add_argument(
@@ -942,7 +942,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--limit-faang",
         type=int,
-        default=60,
+        default=0,
         help="Max FAANG-2027-Internships-Tracker listings to fetch (newest first; 0 = all).",
     )
     parser.add_argument(

@@ -372,6 +372,22 @@ class FetchInternshipsTests(unittest.TestCase):
         self.assertEqual(rows[1]["jd_summary"], "Posted: 2026-11-13")
         self.assertEqual(rows[0]["source_repo"], fi.FAANG_REPO)
 
+    def test_parse_args_defaults_uncapped_and_supports_custom_limits(self) -> None:
+        defaults = fi.parse_args([])
+        self.assertEqual(defaults.limit_simplify, 0)
+        self.assertEqual(defaults.limit_vikash, 0)
+        self.assertEqual(defaults.limit_sarthzk, 0)
+        self.assertEqual(defaults.limit_internscan, 0)
+        self.assertEqual(defaults.limit_searchtern, 0)
+        self.assertEqual(defaults.limit_faang, 0)
+
+        custom = fi.parse_args(
+            ["--limit-simplify", "20", "--limit-internscan", "15", "--limit-faang", "10"]
+        )
+        self.assertEqual(custom.limit_simplify, 20)
+        self.assertEqual(custom.limit_internscan, 15)
+        self.assertEqual(custom.limit_faang, 10)
+
     def test_main_continues_when_one_source_fails(self) -> None:
         responses = {
             fi.SIMPLIFY_JSON_URL: json.dumps([
