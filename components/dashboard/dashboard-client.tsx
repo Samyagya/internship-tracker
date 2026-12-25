@@ -36,6 +36,7 @@ import {
   formatShortDate,
   getCompanyHostname,
   getMonthSortOrder,
+  getStipendCategory,
 } from "@/lib/constants";
 import { getSupabaseClient } from "@/lib/supabase";
 import type {
@@ -52,12 +53,19 @@ import type { ParsedEmailStatus } from "@/lib/email-parser";
 
 type TabValue = "open" | "upcoming" | "tracker";
 type VerificationFilter = "all" | "verified" | "not_verified";
+type StipendFilter = "all" | "paid" | "unpaid";
 type StageFilter = "all" | ApplicationStage;
 
 const VERIFICATION_ITEMS = [
   { value: "all", label: "All statuses" },
   { value: "verified", label: "Verified" },
   { value: "not_verified", label: "Not Verified" },
+];
+
+const STIPEND_ITEMS = [
+  { value: "all", label: "All compensation" },
+  { value: "paid", label: "Paid" },
+  { value: "unpaid", label: "Unpaid" },
 ];
 
 const INLINE_STAGE_ITEMS = APPLICATION_STAGES.map((stage) => ({
@@ -79,6 +87,7 @@ export function DashboardClient() {
   const [domainFilter, setDomainFilter] = useState("all");
   const [verificationFilter, setVerificationFilter] =
     useState<VerificationFilter>("all");
+  const [stipendFilter, setStipendFilter] = useState<StipendFilter>("all");
   const [stageFilter, setStageFilter] = useState<StageFilter>("all");
 
   // Detail drawer
@@ -236,6 +245,12 @@ export function DashboardClient() {
       ) {
         return false;
       }
+      if (stipendFilter !== "all") {
+        const category = getStipendCategory(item.stipend);
+        if (category !== stipendFilter && category !== "not_revealed") {
+          return false;
+        }
+      }
       if (q) {
         const haystack = [
           item.company,
@@ -255,6 +270,7 @@ export function DashboardClient() {
     locationFilter,
     domainFilter,
     verificationFilter,
+    stipendFilter,
     searchQuery,
   ]);
 
@@ -262,13 +278,15 @@ export function DashboardClient() {
     searchQuery.trim() !== "" ||
     locationFilter !== "all" ||
     domainFilter !== "all" ||
-    verificationFilter !== "all";
+    verificationFilter !== "all" ||
+    stipendFilter !== "all";
 
   function clearFilters() {
     setSearchQuery("");
     setLocationFilter("all");
     setDomainFilter("all");
     setVerificationFilter("all");
+    setStipendFilter("all");
   }
 
   const trackedRows = useMemo(() => {
@@ -514,13 +532,13 @@ export function DashboardClient() {
           {/* Dynamic Filter Toolbar */}
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-1 flex-wrap items-center gap-2">
-              <div className="relative w-full sm:w-64">
+              <div className="relative w-full sm:w-52">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search company, role, city..."
+                  placeholder="Search company, role..."
                   aria-label="Search internships"
                   className="h-8 bg-card pl-8 text-sm"
                 />
@@ -533,7 +551,7 @@ export function DashboardClient() {
               >
                 <SelectTrigger
                   aria-label="Filter by location"
-                  className="h-8 min-w-[148px] bg-card text-sm"
+                  className="h-8 min-w-[134px] bg-card text-sm"
                 >
                   <SelectValue placeholder="All locations" />
                 </SelectTrigger>
@@ -553,12 +571,34 @@ export function DashboardClient() {
               >
                 <SelectTrigger
                   aria-label="Filter by domain"
-                  className="h-8 min-w-[140px] bg-card text-sm"
+                  className="h-8 min-w-[126px] bg-card text-sm"
                 >
                   <SelectValue placeholder="All domains" />
                 </SelectTrigger>
                 <SelectContent>
                   {domainOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                items={STIPEND_ITEMS}
+                value={stipendFilter}
+                onValueChange={(value) =>
+                  setStipendFilter((value as StipendFilter) ?? "all")
+                }
+              >
+                <SelectTrigger
+                  aria-label="Filter by compensation"
+                  className="h-8 min-w-[148px] bg-card text-sm"
+                >
+                  <SelectValue placeholder="All compensation" />
+                </SelectTrigger>
+                <SelectContent>
+                  {STIPEND_ITEMS.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                       {option.label}
                     </SelectItem>
@@ -575,7 +615,7 @@ export function DashboardClient() {
               >
                 <SelectTrigger
                   aria-label="Filter by verification status"
-                  className="h-8 min-w-[140px] bg-card text-sm"
+                  className="h-8 min-w-[124px] bg-card text-sm"
                 >
                   <SelectValue placeholder="All statuses" />
                 </SelectTrigger>
@@ -602,7 +642,7 @@ export function DashboardClient() {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+            <div className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               <SlidersHorizontal className="size-3.5" />
               <span>
                 Showing {filteredOpenInternships.length} of{" "}
@@ -662,7 +702,7 @@ export function DashboardClient() {
                         </p>
                         <p className="text-xs leading-relaxed text-muted-foreground">
                           {hasActiveFilters
-                            ? "Try broadening your search or resetting the location, domain, or verification filters."
+                            ? "Try broadening your search or resetting the location, domain, compensation, or verification filters."
                             : "Run the Python collector in Milestone 3 to pull live listings into Supabase."}
                         </p>
                         {hasActiveFilters && (

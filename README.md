@@ -12,7 +12,7 @@ Instead of checking dozens of spreadsheets, GitHub repos, and career portals eve
   - **Open Now:** Active internship listings pulled from public GitHub lists (`SimplifyJobs/Summer2027-Internships` and `VikashPR/Global-Internship-List`).
   - **Upcoming:** Predictable hiring windows for major companies (for example, when Google, Microsoft, or Goldman Sachs usually open applications each year), sorted by month so you never miss a cycle.
   - **My Tracker:** Your personal application board with stages (`Saved`, `Applied`, `Shortlisted`, `Rejected`, `Offer`) and personal notes.
-- **Show All by Default + Dynamic Filters:** Every listing is visible right away. Narrow them down anytime using the search bar and **Location**, **Domain**, and **Verification** dropdowns (populated automatically from the listings in your database).
+- **Show All by Default + Dynamic Filters:** Every listing is visible right away. Narrow them down anytime using the search bar and **Location**, **Domain**, **Verification**, and **Compensation** (`All`, `Paid`, `Unpaid`) dropdowns. Listings with unlisted or undisclosed stipends are included in both **Paid** and **Unpaid**.
 - **2-Step Link Verification (`Verified` vs. `Not Verified`):** Before saving listings, the Python fetcher checks each link to make sure:
   1. The page actually loads (`HTTP 200`).
   2. It points to a real company career page or a known Applicant Tracking System (like Greenhouse, Lever, Ashby, or Workday) rather than a broken link or generic aggregator.
@@ -93,7 +93,7 @@ OLLAMA_MODEL=qwen3:4b
 2. Open [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql) from this folder, copy everything inside, paste it into the SQL Editor, and click **Run**.
     - This creates the 3 tables: `internships`, `applications`, and `historical_cycles`.
 3. Click **New query** again, open [`supabase/seed.sql`](supabase/seed.sql), copy everything inside, paste it into the SQL Editor, and click **Run**.
-    - This adds 5 sample internships (so you can test the UI right away) and 20 predictable big-company opening windows for the **Upcoming** tab.
+    - This adds 20 predictable big-company opening windows for the **Upcoming** tab.
 
 ### Step 4: Fetch and verify real internships
 
@@ -135,7 +135,7 @@ Upserted 85 rows into Supabase `internships`.
    npm run dev
    ```
 2. **Open the dashboard:** Visit [http://localhost:3000](http://localhost:3000) in your browser.
-3. **Browse & filter (`Open Now`):** All internships load by default. Use the search box or the **Location**, **Domain**, and **Verification** dropdowns to narrow down results.
+3. **Browse & filter (`Open Now`):** All internships load by default. Use the search box or the **Location**, **Domain**, **Verification**, and **Compensation** (`All`, `Paid`, `Unpaid` — with undisclosed stipends kept in both) dropdowns to narrow down results.
 4. **Inspect & track:** Click any row to open the **Detail Drawer** on the right. From there you can read the summary, open the apply link, set your application stage (`Saved`, `Applied`, `Shortlisted`, `Rejected`, `Offer`), and save notes.
 5. **Check hiring windows (`Upcoming`):** Switch to the **Upcoming** tab to see when major companies typically open applications each year.
 6. **Update status from emails (`My Tracker`):** Click **Paste Email Text**, paste a recruiter email snippet, click parse, review the detected company and status, and apply the update.
@@ -175,7 +175,7 @@ internship-tracker/
 ├── supabase/
 │   ├── migrations/
 │   │   └── 001_init.sql            # Creates internships, applications, historical_cycles
-│   └── seed.sql                    # Seeds 5 sample internships + 20 historical cycles
+│   └── seed.sql                    # Seeds 20 historical cycles for the Upcoming tab
 ├── .env.example                    # Template for your local environment variables
 ├── AGENTS.md                       # Repo-wide agent workflow, stack, security, and branching rules
 ├── ARCHITECTURE.md                 # System layout and database schema notes
