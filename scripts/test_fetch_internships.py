@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
 import urllib.error
 from unittest.mock import patch
@@ -422,6 +423,61 @@ class FetchInternshipsTests(unittest.TestCase):
         ):
             rc = fi.main(["--dry-run"])
         self.assertEqual(rc, 0)
+
+    def test_upsert_to_supabase_normalizes_url_and_key(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_urlopen(req, timeout=20):  # noqa: ARG001
+            captured["url"] = req.full_url
+            captured["headers"] = dict(req.header_items())
+            return _FakeResponse(201, req.full_url)
+
+        rows = [{"company": "Acme", "apply_url": "https://boards.greenhouse.io/acme/jobs/1"}]
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            count = fi.upsert_to_supabase(
+                rows,
+                "  https://demo.supabase.co/rest/v1/  ",
+                " 'secret-key' ",
+            )
+
+        self.assertEqual(count, 1)
+        self.assertEqual(
+            captured["url"],
+            "https://demo.supabase.co/rest/v1/internships?on_conflict=apply_url",
+        )
+        headers = {k.lower(): v for k, v in captured["headers"].items()}
+        self.assertEqual(headers["apikey"], "secret-key")
+        self.assertEqual(headers["authorization"], "Bearer secret-key")
+
+    def test_main_fails_fast_when_supabase_config_missing_and_not_dry_run(self) -> None:
+        with (
+            patch.object(fi, "load_env"),
+            patch.dict(os.environ, {"SUPABASE_URL": " /rest/v1/ ", "SUPABASE_SERVICE_ROLE_KEY": ' "" '}, clear=True),
+            patch.object(fi, "http_get_text") as mock_get,
+        ):
+            rc = fi.main([])
+
+        self.assertEqual(rc, 1)
+        mock_get.assert_not_called()
+
+    def test_main_normalizes_env_before_upsert(self) -> None:
+        with (
+            patch.object(fi, "load_env"),
+            patch.dict(
+                os.environ,
+                {
+                    "NEXT_PUBLIC_SUPABASE_URL": " https://proj.supabase.co/rest/v1/ ",
+                    "SUPABASE_SERVICE_ROLE_KEY": ' "svc-key" ',
+                },
+                clear=True,
+            ),
+            patch.object(fi, "_fetch_source", return_value=[]),
+            patch.object(fi, "upsert_to_supabase", return_value=0) as mock_upsert,
+        ):
+            rc = fi.main([])
+
+        self.assertEqual(rc, 0)
+        mock_upsert.assert_called_once_with([], "https://proj.supabase.co", "svc-key")
 
 
 if __name__ == "__main__":

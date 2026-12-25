@@ -869,6 +869,17 @@ def deduplicate_listings(listings: list[dict[str, Any]]) -> list[dict[str, Any]]
     return unique
 
 
+def _normalize_supabase_url(raw: str) -> str:
+    url = raw.strip().rstrip("/")
+    if url.endswith("/rest/v1"):
+        url = url[: -len("/rest/v1")].rstrip("/")
+    return url
+
+
+def _normalize_supabase_key(raw: str) -> str:
+    return raw.strip().strip('"').strip("'")
+
+
 def upsert_to_supabase(
     rows: list[dict[str, Any]],
     supabase_url: str,
@@ -880,10 +891,12 @@ def upsert_to_supabase(
     if not rows:
         return 0
 
-    endpoint = f"{supabase_url.rstrip('/')}/rest/v1/internships?on_conflict=apply_url"
+    clean_url = _normalize_supabase_url(supabase_url)
+    clean_key = _normalize_supabase_key(supabase_key)
+    endpoint = f"{clean_url}/rest/v1/internships?on_conflict=apply_url"
     headers = {
-        "apikey": supabase_key,
-        "Authorization": f"Bearer {supabase_key}",
+        "apikey": clean_key,
+        "Authorization": f"Bearer {clean_key}",
         "Content-Type": "application/json",
         "Prefer": "resolution=merge-duplicates,return=minimal",
     }
@@ -987,6 +1000,24 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     load_env()
 
+    supabase_url = ""
+    supabase_key = ""
+    if not args.dry_run:
+        supabase_url = (
+            _normalize_supabase_url(os.environ.get("SUPABASE_URL") or "")
+            or _normalize_supabase_url(os.environ.get("NEXT_PUBLIC_SUPABASE_URL") or "")
+        )
+        supabase_key = (
+            _normalize_supabase_key(os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "")
+            or _normalize_supabase_key(os.environ.get("NEXT_PUBLIC_SUPABASE_ANON_KEY") or "")
+        )
+        if not supabase_url or not supabase_key:
+            print(
+                "Error: missing NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (or SUPABASE_SERVICE_ROLE_KEY).",
+                file=sys.stderr,
+            )
+            return 1
+
     sources = [
         (SIMPLIFY_REPO, SIMPLIFY_JSON_URL, parse_simplify_listings, args.limit_simplify, 30),
         (VIKASH_REPO, VIKASH_README_URL, parse_vikash_markdown, args.limit_vikash, 20),
@@ -1013,18 +1044,6 @@ def main(argv: list[str] | None = None) -> int:
         for sample in verified_rows[:5]:
             print(f"  - [{sample['verification_status']}] {sample['company']} | {sample['role']} | {sample['location']} | {sample['source_repo']}")
         return 0
-
-    supabase_url = os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL")
-    supabase_key = (
-        os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
-        or os.environ.get("NEXT_PUBLIC_SUPABASE_ANON_KEY")
-    )
-    if not supabase_url or not supabase_key:
-        print(
-            "Error: missing NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (or SUPABASE_SERVICE_ROLE_KEY).",
-            file=sys.stderr,
-        )
-        return 1
 
     upserted = upsert_to_supabase(verified_rows, supabase_url, supabase_key)
     print(f"Upserted {upserted} rows into Supabase `internships`.")
