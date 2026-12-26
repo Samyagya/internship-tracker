@@ -24,6 +24,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -869,6 +870,123 @@ def deduplicate_listings(listings: list[dict[str, Any]]) -> list[dict[str, Any]]
     return unique
 
 
+def _parse_iso_timestamp(raw: Any) -> datetime | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def fetch_verification_cache(
+    supabase_url: str,
+    supabase_key: str,
+    page_size: int = 1000,
+    timeout: int = 20,
+) -> dict[str, dict[str, Any]]:
+    """Fetch (apply_url, verification_status, created_at) from Supabase in paginated batches."""
+    clean_url = _normalize_supabase_url(supabase_url)
+    clean_key = _normalize_supabase_key(supabase_key)
+    if not clean_url or not clean_key:
+        return {}
+
+    headers = {
+        "apikey": clean_key,
+        "Authorization": f"Bearer {clean_key}",
+        "Accept": "application/json",
+    }
+
+    cache: dict[str, dict[str, Any]] = {}
+    offset = 0
+    while True:
+        query = urllib.parse.urlencode(
+            {
+                "select": "apply_url,verification_status,created_at",
+                "order": "apply_url.asc",
+                "limit": str(page_size),
+                "offset": str(offset),
+            }
+        )
+        endpoint = f"{clean_url}/rest/v1/internships?{query}"
+        req = urllib.request.Request(endpoint, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status not in (200, 206):
+                    raise RuntimeError(f"Unexpected Supabase status {resp.status}")
+                body = resp.read().decode("utf-8", errors="replace")
+            rows = json.loads(body)
+        except Exception as exc:
+            print(
+                f"Warning: failed to read verification cache from Supabase ({exc}); falling back to full verification.",
+                file=sys.stderr,
+            )
+            return {}
+
+        if not isinstance(rows, list):
+            print(
+                "Warning: unexpected verification cache payload from Supabase; falling back to full verification.",
+                file=sys.stderr,
+            )
+            return {}
+
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            apply_url = row.get("apply_url")
+            if isinstance(apply_url, str) and apply_url.strip():
+                cache[apply_url.strip()] = {
+                    "verification_status": row.get("verification_status"),
+                    "created_at": row.get("created_at"),
+                }
+
+        if len(rows) < page_size:
+            break
+        offset += len(rows)
+
+    return cache
+
+
+def split_cached_listings(
+    listings: list[dict[str, Any]],
+    cache: dict[str, dict[str, Any]],
+    ttl_hours: float = 48,
+    now: datetime | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split listings into fresh verified cache hits and rows needing HTTP verification."""
+    if not listings or not cache or ttl_hours <= 0:
+        return [], list(listings)
+
+    current_time = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
+    cutoff = current_time - timedelta(hours=ttl_hours)
+
+    cached_verified: list[dict[str, Any]] = []
+    to_verify: list[dict[str, Any]] = []
+
+    for item in listings:
+        key = item["apply_url"].strip()
+        entry = cache.get(key)
+        if (
+            entry
+            and entry.get("verification_status") == "verified"
+            and (ts := _parse_iso_timestamp(entry.get("created_at"))) is not None
+            and ts >= cutoff
+        ):
+            cached_verified.append({**item, "verification_status": "verified"})
+        else:
+            to_verify.append(item)
+
+    return cached_verified, to_verify
+
+
 def _normalize_supabase_url(raw: str) -> str:
     url = raw.strip().rstrip("/")
     if url.endswith("/rest/v1"):
@@ -971,6 +1089,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Per-URL timeout in seconds for verification.",
     )
     parser.add_argument(
+        "--verify-ttl-hours",
+        type=float,
+        default=48,
+        help="Skip HTTP re-verification for verified URLs newer than this many hours (default: 48).",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable Supabase verification cache and re-verify all URLs.",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Fetch and verify without writing to Supabase.",
@@ -1000,23 +1129,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     load_env()
 
-    supabase_url = ""
-    supabase_key = ""
-    if not args.dry_run:
-        supabase_url = (
-            _normalize_supabase_url(os.environ.get("SUPABASE_URL") or "")
-            or _normalize_supabase_url(os.environ.get("NEXT_PUBLIC_SUPABASE_URL") or "")
+    supabase_url = (
+        _normalize_supabase_url(os.environ.get("SUPABASE_URL") or "")
+        or _normalize_supabase_url(os.environ.get("NEXT_PUBLIC_SUPABASE_URL") or "")
+    )
+    supabase_key = (
+        _normalize_supabase_key(os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "")
+        or _normalize_supabase_key(os.environ.get("NEXT_PUBLIC_SUPABASE_ANON_KEY") or "")
+    )
+    if not args.dry_run and (not supabase_url or not supabase_key):
+        print(
+            "Error: missing NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (or SUPABASE_SERVICE_ROLE_KEY).",
+            file=sys.stderr,
         )
-        supabase_key = (
-            _normalize_supabase_key(os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "")
-            or _normalize_supabase_key(os.environ.get("NEXT_PUBLIC_SUPABASE_ANON_KEY") or "")
-        )
-        if not supabase_url or not supabase_key:
-            print(
-                "Error: missing NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (or SUPABASE_SERVICE_ROLE_KEY).",
-                file=sys.stderr,
-            )
-            return 1
+        return 1
 
     sources = [
         (SIMPLIFY_REPO, SIMPLIFY_JSON_URL, parse_simplify_listings, args.limit_simplify, 30),
@@ -1032,12 +1158,32 @@ def main(argv: list[str] | None = None) -> int:
         all_rows.extend(_fetch_source(repo_name, url, parser_fn, limit, timeout=fetch_timeout))
 
     combined = deduplicate_listings(all_rows)
-    print(f"Verifying {len(combined)} unique URLs ({args.workers} workers, {args.timeout}s timeout)...")
-    verified_rows = verify_listings(combined, max_workers=args.workers, timeout=args.timeout)
+    cache: dict[str, dict[str, Any]] = {}
+    if args.no_cache:
+        print("Verification cache disabled (--no-cache).")
+    elif combined and supabase_url and supabase_key:
+        cache = fetch_verification_cache(supabase_url, supabase_key)
+        print(f"Loaded {len(cache)} cached verification records from Supabase.")
+
+    cached_rows, to_verify = split_cached_listings(combined, cache, ttl_hours=args.verify_ttl_hours)
+    print(
+        f"Verifying {len(to_verify)} of {len(combined)} unique URLs "
+        f"(cache_hits={len(cached_rows)}, ttl={args.verify_ttl_hours}h, "
+        f"{args.workers} workers, {args.timeout}s timeout)..."
+    )
+    checked_rows = (
+        verify_listings(to_verify, max_workers=args.workers, timeout=args.timeout)
+        if to_verify
+        else []
+    )
+    verified_rows = cached_rows + checked_rows
 
     verified_count = sum(1 for r in verified_rows if r["verification_status"] == "verified")
     not_verified_count = len(verified_rows) - verified_count
-    print(f"  verified={verified_count}, not_verified={not_verified_count}")
+    print(
+        f"  cache_hits={len(cached_rows)}, verified_checked={len(checked_rows)}, "
+        f"verified={verified_count}, not_verified={not_verified_count}"
+    )
 
     if args.dry_run:
         print("Dry run enabled; skipping Supabase upsert.")

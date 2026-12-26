@@ -6,21 +6,26 @@ import json
 import os
 import unittest
 import urllib.error
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from scripts import fetch_internships as fi
 
 
 class _FakeResponse:
-    def __init__(self, status: int, url: str) -> None:
+    def __init__(self, status: int, url: str, body: str = "") -> None:
         self.status = status
         self._url = url
+        self._body = body
 
     def geturl(self) -> str:
         return self._url
 
     def getcode(self) -> int:
         return self.status
+
+    def read(self) -> bytes:
+        return self._body.encode("utf-8")
 
     def __enter__(self) -> "_FakeResponse":
         return self
@@ -415,6 +420,7 @@ class FetchInternshipsTests(unittest.TestCase):
 
         with (
             patch.object(fi, "http_get_text", side_effect=fake_get),
+            patch.object(fi, "fetch_verification_cache", return_value={}),
             patch.object(
                 fi,
                 "verify_listings",
@@ -478,6 +484,137 @@ class FetchInternshipsTests(unittest.TestCase):
 
         self.assertEqual(rc, 0)
         mock_upsert.assert_called_once_with([], "https://proj.supabase.co", "svc-key")
+
+    def test_parse_args_cache_flags_defaults_and_custom(self) -> None:
+        defaults = fi.parse_args([])
+        self.assertEqual(defaults.verify_ttl_hours, 48)
+        self.assertFalse(defaults.no_cache)
+
+        custom = fi.parse_args(["--verify-ttl-hours", "12", "--no-cache"])
+        self.assertEqual(custom.verify_ttl_hours, 12.0)
+        self.assertTrue(custom.no_cache)
+
+    def test_fetch_verification_cache_paginates_and_normalizes(self) -> None:
+        page1 = [
+            {
+                "apply_url": f"https://boards.greenhouse.io/co/jobs/{i}",
+                "verification_status": "verified",
+                "created_at": "2026-12-26T00:00:00Z",
+            }
+            for i in range(1000)
+        ]
+        page2 = [
+            {
+                "apply_url": "https://boards.greenhouse.io/co/jobs/1000",
+                "verification_status": "not_verified",
+                "created_at": "2026-12-26T01:00:00+00:00",
+            }
+        ]
+        requested_urls: list[str] = []
+
+        def fake_urlopen(req, timeout=20):  # noqa: ARG001
+            requested_urls.append(req.full_url)
+            if "offset=0" in req.full_url:
+                return _FakeResponse(200, req.full_url, json.dumps(page1))
+            return _FakeResponse(200, req.full_url, json.dumps(page2))
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            cache = fi.fetch_verification_cache(
+                " https://demo.supabase.co/rest/v1/ ",
+                " 'anon-key' ",
+            )
+
+        self.assertEqual(len(cache), 1001)
+        self.assertEqual(len(requested_urls), 2)
+        self.assertIn("limit=1000", requested_urls[0])
+        self.assertIn("offset=0", requested_urls[0])
+        self.assertIn("offset=1000", requested_urls[1])
+        self.assertEqual(
+            cache["https://boards.greenhouse.io/co/jobs/1000"]["verification_status"],
+            "not_verified",
+        )
+
+    def test_fetch_verification_cache_falls_back_on_error_or_empty(self) -> None:
+        with patch("urllib.request.urlopen", side_effect=RuntimeError("network down")):
+            self.assertEqual(
+                fi.fetch_verification_cache("https://demo.supabase.co", "key"),
+                {},
+            )
+
+        with patch(
+            "urllib.request.urlopen",
+            return_value=_FakeResponse(200, "https://demo.supabase.co/rest/v1/internships", "[]"),
+        ):
+            self.assertEqual(
+                fi.fetch_verification_cache("https://demo.supabase.co", "key"),
+                {},
+            )
+
+    def test_split_cached_listings_ttl_hit_expiry_and_not_verified(self) -> None:
+        now = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+        fresh_ts = (now - timedelta(hours=12)).isoformat().replace("+00:00", "Z")
+        stale_ts = (now - timedelta(hours=49)).isoformat().replace("+00:00", "Z")
+
+        listings = [
+            {"apply_url": "https://jobs.lever.co/fresh/1", "company": "Fresh"},
+            {"apply_url": "https://jobs.lever.co/stale/2", "company": "Stale"},
+            {"apply_url": "https://jobs.lever.co/unverified/3", "company": "Unverified"},
+            {"apply_url": "https://jobs.lever.co/new/4", "company": "New"},
+            {"apply_url": "https://jobs.lever.co/badts/5", "company": "BadTs"},
+        ]
+        cache = {
+            "https://jobs.lever.co/fresh/1": {"verification_status": "verified", "created_at": fresh_ts},
+            "https://jobs.lever.co/stale/2": {"verification_status": "verified", "created_at": stale_ts},
+            "https://jobs.lever.co/unverified/3": {"verification_status": "not_verified", "created_at": fresh_ts},
+            "https://jobs.lever.co/badts/5": {"verification_status": "verified", "created_at": "not-a-timestamp"},
+        }
+
+        cached_hits, to_verify = fi.split_cached_listings(listings, cache, ttl_hours=48, now=now)
+        self.assertEqual([r["company"] for r in cached_hits], ["Fresh"])
+        self.assertEqual(cached_hits[0]["verification_status"], "verified")
+        self.assertEqual(
+            [r["company"] for r in to_verify],
+            ["Stale", "Unverified", "New", "BadTs"],
+        )
+
+    def test_main_no_cache_bypasses_lookup_and_rechecks_all(self) -> None:
+        sample = [
+            {"apply_url": "https://boards.greenhouse.io/acme/jobs/1", "company": "Acme", "role": "SWE", "location": "Remote", "source_repo": "test"},
+        ]
+        with (
+            patch.object(fi, "load_env"),
+            patch.dict(os.environ, {"NEXT_PUBLIC_SUPABASE_URL": "https://demo.supabase.co", "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon"}, clear=True),
+            patch.object(fi, "_fetch_source", side_effect=[sample, [], [], [], [], []]),
+            patch.object(fi, "fetch_verification_cache") as mock_cache,
+            patch.object(fi, "verify_listings", side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows]) as mock_verify,
+        ):
+            rc = fi.main(["--dry-run", "--no-cache"])
+
+        self.assertEqual(rc, 0)
+        mock_cache.assert_not_called()
+        mock_verify.assert_called_once()
+
+    def test_main_uses_cache_and_skips_fresh_verified_urls(self) -> None:
+        now_ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        sample = [
+            {"apply_url": "https://boards.greenhouse.io/acme/jobs/1", "company": "Acme", "role": "SWE", "location": "Remote", "source_repo": "test"},
+            {"apply_url": "https://boards.greenhouse.io/beta/jobs/2", "company": "Beta", "role": "ML", "location": "Remote", "source_repo": "test"},
+        ]
+        cache = {
+            "https://boards.greenhouse.io/acme/jobs/1": {"verification_status": "verified", "created_at": now_ts},
+        }
+        with (
+            patch.object(fi, "load_env"),
+            patch.dict(os.environ, {"NEXT_PUBLIC_SUPABASE_URL": "https://demo.supabase.co", "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon"}, clear=True),
+            patch.object(fi, "_fetch_source", side_effect=[sample, [], [], [], [], []]),
+            patch.object(fi, "fetch_verification_cache", return_value=cache),
+            patch.object(fi, "verify_listings", side_effect=lambda rows, **_: [{**r, "verification_status": "not_verified"} for r in rows]) as mock_verify,
+        ):
+            rc = fi.main(["--dry-run", "--verify-ttl-hours", "48"])
+
+        self.assertEqual(rc, 0)
+        checked_arg = mock_verify.call_args.args[0]
+        self.assertEqual([r["company"] for r in checked_arg], ["Beta"])
 
 
 if __name__ == "__main__":

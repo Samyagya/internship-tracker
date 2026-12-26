@@ -131,6 +131,11 @@ All 6 `--limit-*` flags default to `0` (uncapped), so every active listing from 
   ```powershell
   python scripts/fetch_internships.py --limit-simplify 20 --limit-internscan 20 --limit-faang 20
   ```
+- **Verification cache (v1.1.1):** By default, the fetcher loads existing `(apply_url, verification_status, created_at)` rows from Supabase and skips HTTP re-verification for URLs already marked `verified` within `--verify-ttl-hours` (default `48`). New URLs, stale verified URLs, and `not_verified` URLs are always re-checked; pass `--no-cache` to force a full re-verification pass:
+  ```powershell
+  python scripts/fetch_internships.py --verify-ttl-hours 48
+  python scripts/fetch_internships.py --no-cache
+  ```
 - Want to preview what it finds first without writing anything to Supabase? Run:
   ```powershell
   python scripts/fetch_internships.py --dry-run
