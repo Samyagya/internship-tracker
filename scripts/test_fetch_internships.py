@@ -420,6 +420,7 @@ class FetchInternshipsTests(unittest.TestCase):
 
         with (
             patch.object(fi, "http_get_text", side_effect=fake_get),
+            patch.object(fi, "fetch_dismissed_urls", return_value=set()),
             patch.object(fi, "fetch_verification_cache", return_value={}),
             patch.object(
                 fi,
@@ -585,6 +586,7 @@ class FetchInternshipsTests(unittest.TestCase):
             patch.object(fi, "load_env"),
             patch.dict(os.environ, {"NEXT_PUBLIC_SUPABASE_URL": "https://demo.supabase.co", "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon"}, clear=True),
             patch.object(fi, "_fetch_source", side_effect=[sample, [], [], [], [], []]),
+            patch.object(fi, "fetch_dismissed_urls", return_value=set()),
             patch.object(fi, "fetch_verification_cache") as mock_cache,
             patch.object(fi, "verify_listings", side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows]) as mock_verify,
         ):
@@ -607,6 +609,7 @@ class FetchInternshipsTests(unittest.TestCase):
             patch.object(fi, "load_env"),
             patch.dict(os.environ, {"NEXT_PUBLIC_SUPABASE_URL": "https://demo.supabase.co", "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon"}, clear=True),
             patch.object(fi, "_fetch_source", side_effect=[sample, [], [], [], [], []]),
+            patch.object(fi, "fetch_dismissed_urls", return_value=set()),
             patch.object(fi, "fetch_verification_cache", return_value=cache),
             patch.object(fi, "verify_listings", side_effect=lambda rows, **_: [{**r, "verification_status": "not_verified"} for r in rows]) as mock_verify,
         ):
@@ -615,6 +618,122 @@ class FetchInternshipsTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         checked_arg = mock_verify.call_args.args[0]
         self.assertEqual([r["company"] for r in checked_arg], ["Beta"])
+
+    def test_fetch_dismissed_urls_paginates_and_normalizes(self) -> None:
+        page1 = [
+            {"apply_url": f"  https://boards.greenhouse.io/co/jobs/{i}  "}
+            for i in range(1000)
+        ]
+        page2 = [
+            {"apply_url": "https://jobs.lever.co/blocked/1000"},
+            {"apply_url": "   "},
+            {"apply_url": None},
+        ]
+        requested_urls: list[str] = []
+
+        def fake_urlopen(req, timeout=20):  # noqa: ARG001
+            requested_urls.append(req.full_url)
+            if "offset=0" in req.full_url:
+                return _FakeResponse(200, req.full_url, json.dumps(page1))
+            return _FakeResponse(200, req.full_url, json.dumps(page2))
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            dismissed = fi.fetch_dismissed_urls(
+                " https://demo.supabase.co/rest/v1/ ",
+                " 'anon-key' ",
+            )
+
+        self.assertEqual(len(dismissed), 1001)
+        self.assertEqual(len(requested_urls), 2)
+        self.assertIn("/rest/v1/dismissed_internships?", requested_urls[0])
+        self.assertIn("select=apply_url", requested_urls[0])
+        self.assertIn("offset=0", requested_urls[0])
+        self.assertIn("offset=1000", requested_urls[1])
+        self.assertIn("https://boards.greenhouse.io/co/jobs/0", dismissed)
+        self.assertIn("https://jobs.lever.co/blocked/1000", dismissed)
+
+    def test_fetch_dismissed_urls_falls_back_on_error_or_empty(self) -> None:
+        with patch("urllib.request.urlopen", side_effect=RuntimeError("table missing")):
+            self.assertEqual(
+                fi.fetch_dismissed_urls("https://demo.supabase.co", "key"),
+                set(),
+            )
+
+        with patch(
+            "urllib.request.urlopen",
+            return_value=_FakeResponse(
+                200,
+                "https://demo.supabase.co/rest/v1/dismissed_internships",
+                "[]",
+            ),
+        ):
+            self.assertEqual(
+                fi.fetch_dismissed_urls("https://demo.supabase.co", "key"),
+                set(),
+            )
+
+        with patch(
+            "urllib.request.urlopen",
+            return_value=_FakeResponse(
+                200,
+                "https://demo.supabase.co/rest/v1/dismissed_internships",
+                '{"unexpected": true}',
+            ),
+        ):
+            self.assertEqual(
+                fi.fetch_dismissed_urls("https://demo.supabase.co", "key"),
+                set(),
+            )
+
+    def test_filter_dismissed_listings_skips_matching_normalized_urls(self) -> None:
+        listings = [
+            {"apply_url": "  https://boards.greenhouse.io/acme/jobs/1  ", "company": "Acme"},
+            {"apply_url": "https://boards.greenhouse.io/beta/jobs/2", "company": "Beta"},
+            {"apply_url": "https://jobs.lever.co/gamma/3", "company": "Gamma"},
+        ]
+        kept, skipped = fi.filter_dismissed_listings(
+            listings,
+            {"https://boards.greenhouse.io/acme/jobs/1", "https://jobs.lever.co/gamma/3"},
+        )
+        self.assertEqual(skipped, 2)
+        self.assertEqual([r["company"] for r in kept], ["Beta"])
+
+    def test_main_skips_dismissed_urls_from_verify_and_upsert(self) -> None:
+        sample = [
+            {"apply_url": "https://boards.greenhouse.io/blocked/jobs/1", "company": "Blocked", "role": "SWE", "location": "Remote", "source_repo": "test"},
+            {"apply_url": "https://boards.greenhouse.io/keep/jobs/2", "company": "Keep", "role": "ML", "location": "Remote", "source_repo": "test"},
+        ]
+        with (
+            patch.object(fi, "load_env"),
+            patch.dict(
+                os.environ,
+                {
+                    "NEXT_PUBLIC_SUPABASE_URL": "https://demo.supabase.co",
+                    "SUPABASE_SERVICE_ROLE_KEY": "svc-key",
+                },
+                clear=True,
+            ),
+            patch.object(fi, "_fetch_source", side_effect=[sample, [], [], [], [], []]),
+            patch.object(
+                fi,
+                "fetch_dismissed_urls",
+                return_value={"https://boards.greenhouse.io/blocked/jobs/1"},
+            ),
+            patch.object(fi, "fetch_verification_cache", return_value={}),
+            patch.object(
+                fi,
+                "verify_listings",
+                side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows],
+            ) as mock_verify,
+            patch.object(fi, "upsert_to_supabase", return_value=1) as mock_upsert,
+        ):
+            rc = fi.main([])
+
+        self.assertEqual(rc, 0)
+        checked_arg = mock_verify.call_args.args[0]
+        self.assertEqual([r["company"] for r in checked_arg], ["Keep"])
+        upserted_arg = mock_upsert.call_args.args[0]
+        self.assertEqual([r["company"] for r in upserted_arg], ["Keep"])
 
 
 if __name__ == "__main__":

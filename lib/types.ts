@@ -40,3 +40,10 @@ export interface HistoricalCycle {
   careers_url: string | null;
   notes: string | null;
 }
+
+export interface DismissedInternship {
+  apply_url: string;
+  company: string | null;
+  title: string | null;
+  dismissed_at: string;
+}

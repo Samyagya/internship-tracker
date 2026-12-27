@@ -955,6 +955,91 @@ def fetch_verification_cache(
     return cache
 
 
+def fetch_dismissed_urls(
+    supabase_url: str,
+    supabase_key: str,
+    page_size: int = 1000,
+    timeout: int = 20,
+) -> set[str]:
+    """Fetch dismissed apply_url values from Supabase in paginated batches."""
+    clean_url = _normalize_supabase_url(supabase_url)
+    clean_key = _normalize_supabase_key(supabase_key)
+    if not clean_url or not clean_key:
+        return set()
+
+    headers = {
+        "apikey": clean_key,
+        "Authorization": f"Bearer {clean_key}",
+        "Accept": "application/json",
+    }
+
+    dismissed: set[str] = set()
+    offset = 0
+    while True:
+        query = urllib.parse.urlencode(
+            {
+                "select": "apply_url",
+                "order": "apply_url.asc",
+                "limit": str(page_size),
+                "offset": str(offset),
+            }
+        )
+        endpoint = f"{clean_url}/rest/v1/dismissed_internships?{query}"
+        req = urllib.request.Request(endpoint, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status not in (200, 206):
+                    raise RuntimeError(f"Unexpected Supabase status {resp.status}")
+                body = resp.read().decode("utf-8", errors="replace")
+            rows = json.loads(body)
+        except Exception as exc:
+            print(
+                f"Warning: failed to read dismissed_internships from Supabase ({exc}); proceeding without dismissal filtering.",
+                file=sys.stderr,
+            )
+            return set()
+
+        if not isinstance(rows, list):
+            print(
+                "Warning: unexpected dismissed_internships payload from Supabase; proceeding without dismissal filtering.",
+                file=sys.stderr,
+            )
+            return set()
+
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            apply_url = row.get("apply_url")
+            if isinstance(apply_url, str) and apply_url.strip():
+                dismissed.add(apply_url.strip())
+
+        if len(rows) < page_size:
+            break
+        offset += len(rows)
+
+    return dismissed
+
+
+def filter_dismissed_listings(
+    listings: list[dict[str, Any]],
+    dismissed_urls: set[str],
+) -> tuple[list[dict[str, Any]], int]:
+    """Filter out listings whose normalized apply_url is in dismissed_urls."""
+    if not listings or not dismissed_urls:
+        return list(listings), 0
+
+    kept: list[dict[str, Any]] = []
+    skipped = 0
+    for item in listings:
+        key = str(item.get("apply_url") or "").strip()
+        if key in dismissed_urls:
+            skipped += 1
+            continue
+        kept.append(item)
+
+    return kept, skipped
+
+
 def split_cached_listings(
     listings: list[dict[str, Any]],
     cache: dict[str, dict[str, Any]],
@@ -1158,6 +1243,14 @@ def main(argv: list[str] | None = None) -> int:
         all_rows.extend(_fetch_source(repo_name, url, parser_fn, limit, timeout=fetch_timeout))
 
     combined = deduplicate_listings(all_rows)
+    dismissed_urls: set[str] = set()
+    if combined and supabase_url and supabase_key:
+        dismissed_urls = fetch_dismissed_urls(supabase_url, supabase_key)
+        print(f"Loaded {len(dismissed_urls)} dismissed URLs from Supabase.")
+
+    combined, dismissed_skipped = filter_dismissed_listings(combined, dismissed_urls)
+    print(f"Filtered dismissed listings: dismissed_skipped={dismissed_skipped}")
+
     cache: dict[str, dict[str, Any]] = {}
     if args.no_cache:
         print("Verification cache disabled (--no-cache).")
@@ -1168,8 +1261,8 @@ def main(argv: list[str] | None = None) -> int:
     cached_rows, to_verify = split_cached_listings(combined, cache, ttl_hours=args.verify_ttl_hours)
     print(
         f"Verifying {len(to_verify)} of {len(combined)} unique URLs "
-        f"(cache_hits={len(cached_rows)}, ttl={args.verify_ttl_hours}h, "
-        f"{args.workers} workers, {args.timeout}s timeout)..."
+        f"(dismissed_skipped={dismissed_skipped}, cache_hits={len(cached_rows)}, "
+        f"ttl={args.verify_ttl_hours}h, {args.workers} workers, {args.timeout}s timeout)..."
     )
     checked_rows = (
         verify_listings(to_verify, max_workers=args.workers, timeout=args.timeout)
@@ -1181,8 +1274,9 @@ def main(argv: list[str] | None = None) -> int:
     verified_count = sum(1 for r in verified_rows if r["verification_status"] == "verified")
     not_verified_count = len(verified_rows) - verified_count
     print(
-        f"  cache_hits={len(cached_rows)}, verified_checked={len(checked_rows)}, "
-        f"verified={verified_count}, not_verified={not_verified_count}"
+        f"  dismissed_skipped={dismissed_skipped}, cache_hits={len(cached_rows)}, "
+        f"verified_checked={len(checked_rows)}, verified={verified_count}, "
+        f"not_verified={not_verified_count}"
     )
 
     if args.dry_run:

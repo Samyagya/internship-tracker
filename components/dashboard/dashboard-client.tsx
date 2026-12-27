@@ -131,6 +131,9 @@ export function DashboardClient() {
   const [internships, setInternships] = useState<Internship[]>([]);
   const [applications, setApplications] = useState<Application[]>([]);
   const [cycles, setCycles] = useState<HistoricalCycle[]>([]);
+  const [dismissedUrls, setDismissedUrls] = useState<Set<string>>(
+    () => new Set()
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -156,43 +159,82 @@ export function DashboardClient() {
   // Paste Email Text modal
   const [emailModalOpen, setEmailModalOpen] = useState(false);
 
-  // Busy row IDs for quick save/stage updates
+  // Busy row IDs for quick save/stage/dismiss updates
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
+  const [undoToast, setUndoToast] = useState<{
+    applyUrl: string;
+    company: string;
+    role: string;
+    removedApplications: Application[];
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
 
   const fetchAll = useCallback(async () => {
     const supabase = getSupabaseClient();
-    const INTERNSHIPS_BATCH_SIZE = 1000;
+    const BATCH_SIZE = 1000;
 
     const fetchAllInternships = async () => {
       const rows: Internship[] = [];
-      for (let from = 0; ; from += INTERNSHIPS_BATCH_SIZE) {
+      for (let from = 0; ; from += BATCH_SIZE) {
         const { data, error: batchError } = await supabase
           .from("internships")
           .select("*")
           .order("created_at", { ascending: false })
-          .range(from, from + INTERNSHIPS_BATCH_SIZE - 1);
+          .range(from, from + BATCH_SIZE - 1);
 
         if (batchError) throw batchError;
 
         const batch = (data ?? []) as Internship[];
         rows.push(...batch);
-        if (batch.length < INTERNSHIPS_BATCH_SIZE) break;
+        if (batch.length < BATCH_SIZE) break;
       }
       return rows;
     };
 
-    const [internshipsData, applicationsRes, cyclesRes] = await Promise.all([
-      fetchAllInternships(),
-      supabase
-        .from("applications")
-        .select("*")
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("historical_cycles")
-        .select("*")
-        .order("company", { ascending: true }),
-    ]);
+    const fetchAllDismissedUrls = async () => {
+      const urls = new Set<string>();
+      for (let from = 0; ; from += BATCH_SIZE) {
+        const { data, error: batchError } = await supabase
+          .from("dismissed_internships")
+          .select("apply_url")
+          .order("apply_url", { ascending: true })
+          .range(from, from + BATCH_SIZE - 1);
+
+        if (batchError) throw batchError;
+
+        const batch = (data ?? []) as { apply_url: string }[];
+        for (const row of batch) {
+          if (typeof row.apply_url === "string" && row.apply_url.trim()) {
+            urls.add(row.apply_url.trim());
+          }
+        }
+        if (batch.length < BATCH_SIZE) break;
+      }
+      return urls;
+    };
+
+    const [internshipsData, applicationsRes, cyclesRes, dismissedData] =
+      await Promise.all([
+        fetchAllInternships(),
+        supabase
+          .from("applications")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("historical_cycles")
+          .select("*")
+          .order("company", { ascending: true }),
+        fetchAllDismissedUrls(),
+      ]);
 
     if (applicationsRes.error) throw applicationsRes.error;
     if (cyclesRes.error) throw cyclesRes.error;
@@ -201,6 +243,7 @@ export function DashboardClient() {
       internships: internshipsData,
       applications: (applicationsRes.data ?? []) as Application[],
       cycles: (cyclesRes.data ?? []) as HistoricalCycle[],
+      dismissedUrls: dismissedData,
     };
   }, []);
 
@@ -212,6 +255,7 @@ export function DashboardClient() {
       setInternships(data.internships);
       setApplications(data.applications);
       setCycles(data.cycles);
+      setDismissedUrls(data.dismissedUrls);
     } catch (err) {
       setError(
         err instanceof Error
@@ -231,6 +275,7 @@ export function DashboardClient() {
         setInternships(data.internships);
         setApplications(data.applications);
         setCycles(data.cycles);
+        setDismissedUrls(data.dismissedUrls);
         setError(null);
       })
       .catch((err) => {
@@ -267,8 +312,12 @@ export function DashboardClient() {
 
   // Dynamic filter options discovered from loaded data
   const openInternships = useMemo(
-    () => internships.filter((item) => item.status === "open"),
-    [internships]
+    () =>
+      internships.filter(
+        (item) =>
+          item.status === "open" && !dismissedUrls.has(item.apply_url.trim())
+      ),
+    [internships, dismissedUrls]
   );
 
   const locationOptions = useMemo(() => {
@@ -413,10 +462,12 @@ export function DashboardClient() {
         application,
         internship: internshipsById.get(application.internship_id) ?? null,
       }))
-      .filter((row): row is { application: Application; internship: Internship } =>
-        Boolean(row.internship)
+      .filter(
+        (row): row is { application: Application; internship: Internship } =>
+          row.internship !== null &&
+          !dismissedUrls.has(row.internship.apply_url.trim())
       );
-  }, [applications, internshipsById]);
+  }, [applications, internshipsById, dismissedUrls]);
 
   const stageCounts = useMemo(() => {
     const counts: Record<StageFilter, number> = {
@@ -540,6 +591,144 @@ export function DashboardClient() {
     },
     [showTransientNotice]
   );
+
+  const handleDismissInternship = useCallback(
+    async (internship: Internship) => {
+      const normalizedUrl = internship.apply_url.trim();
+      const removedApplications = applications.filter(
+        (row) => row.internship_id === internship.id
+      );
+
+      setBusyIds((prev) => ({ ...prev, [internship.id]: true }));
+      try {
+        const supabase = getSupabaseClient();
+        const { error: dismissError } = await supabase
+          .from("dismissed_internships")
+          .upsert(
+            {
+              apply_url: normalizedUrl,
+              company: internship.company,
+              title: internship.role,
+            },
+            { onConflict: "apply_url" }
+          );
+
+        if (dismissError) throw dismissError;
+
+        if (removedApplications.length > 0) {
+          const { error: deleteError } = await supabase
+            .from("applications")
+            .delete()
+            .eq("internship_id", internship.id);
+
+          if (deleteError) throw deleteError;
+        }
+
+        setDismissedUrls((prev) => {
+          const next = new Set(prev);
+          next.add(normalizedUrl);
+          return next;
+        });
+
+        if (removedApplications.length > 0) {
+          setApplications((prev) =>
+            prev.filter((row) => row.internship_id !== internship.id)
+          );
+        }
+
+        if (selectedInternshipId === internship.id) {
+          setDrawerOpen(false);
+          setSelectedInternshipId(null);
+        }
+
+        if (undoTimerRef.current !== null) {
+          window.clearTimeout(undoTimerRef.current);
+        }
+        setUndoToast({
+          applyUrl: normalizedUrl,
+          company: internship.company,
+          role: internship.role,
+          removedApplications,
+        });
+        undoTimerRef.current = window.setTimeout(() => {
+          setUndoToast(null);
+          undoTimerRef.current = null;
+        }, 6000);
+      } finally {
+        setBusyIds((prev) => ({ ...prev, [internship.id]: false }));
+      }
+    },
+    [applications, selectedInternshipId]
+  );
+
+  const handleUndoDismiss = useCallback(async () => {
+    const toast = undoToast;
+    if (!toast) return;
+
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoToast(null);
+
+    try {
+      const supabase = getSupabaseClient();
+      const { error: undoError } = await supabase
+        .from("dismissed_internships")
+        .delete()
+        .eq("apply_url", toast.applyUrl);
+
+      if (undoError) throw undoError;
+
+      let restoredApplications: Application[] = [];
+      if (toast.removedApplications.length > 0) {
+        const { data, error: restoreError } = await supabase
+          .from("applications")
+          .insert(toast.removedApplications)
+          .select("*");
+
+        if (restoreError) throw restoreError;
+        restoredApplications = (data ?? toast.removedApplications) as Application[];
+      }
+
+      setDismissedUrls((prev) => {
+        const next = new Set(prev);
+        next.delete(toast.applyUrl);
+        return next;
+      });
+
+      if (restoredApplications.length > 0) {
+        setApplications((prev) => {
+          const existingIds = new Set(prev.map((row) => row.id));
+          const merged = [
+            ...restoredApplications.filter((row) => !existingIds.has(row.id)),
+            ...prev,
+          ];
+          return merged;
+        });
+      }
+
+      showTransientNotice(`Restored ${toast.company}`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not undo dismissal."
+      );
+    }
+  }, [undoToast, showTransientNotice]);
+
+  async function handleRowDismiss(
+    event: React.MouseEvent,
+    internship: Internship
+  ) {
+    event.stopPropagation();
+    try {
+      await handleDismissInternship(internship);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not dismiss internship."
+      );
+    }
+  }
 
   const handleApplyEmailStatus = useCallback(
     async (
@@ -802,12 +991,12 @@ export function DashboardClient() {
             <Table className="lg:table-fixed">
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="w-[28%] pl-4">Company & Role</TableHead>
-                  <TableHead className="w-[16%]">Location</TableHead>
-                  <TableHead className="w-[14%]">Domain</TableHead>
-                  <TableHead className="w-[13%]">Stipend</TableHead>
+                  <TableHead className="w-[27%] pl-4">Company & Role</TableHead>
+                  <TableHead className="w-[15%]">Location</TableHead>
+                  <TableHead className="w-[13%]">Domain</TableHead>
+                  <TableHead className="w-[12%]">Stipend</TableHead>
                   <TableHead className="w-[13%]">Verification</TableHead>
-                  <TableHead className="w-[16%] pr-4 text-right">
+                  <TableHead className="w-[20%] pr-4 text-right">
                     Tracker
                   </TableHead>
                 </TableRow>
@@ -923,23 +1112,52 @@ export function DashboardClient() {
                           />
                         </TableCell>
                         <TableCell className="pr-4 text-right whitespace-nowrap">
-                          {tracked ? (
-                            <StageBadge
-                              stage={tracked.stage}
-                              trackedAt={tracked.created_at}
-                            />
-                          ) : (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="xs"
-                              disabled={isBusy}
-                              onClick={(e) => handleQuickSave(e, internship)}
-                            >
-                              <Bookmark className="size-3" />
-                              {isBusy ? "Saving..." : "Save"}
-                            </Button>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {tracked ? (
+                              <StageBadge
+                                stage={tracked.stage}
+                                trackedAt={tracked.created_at}
+                              />
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                disabled={isBusy}
+                                onClick={(e) => handleQuickSave(e, internship)}
+                              >
+                                <Bookmark className="size-3" />
+                                {isBusy ? "Saving..." : "Save"}
+                              </Button>
+                            )}
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    disabled={isBusy}
+                                    aria-label={`Dismiss ${internship.company} — ${internship.role}`}
+                                    onClick={(e) =>
+                                      handleRowDismiss(e, internship)
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.stopPropagation();
+                                      }
+                                    }}
+                                    className="text-muted-foreground/70 hover:bg-destructive/10 hover:text-destructive"
+                                  />
+                                }
+                              >
+                                <X className="size-3.5" />
+                              </TooltipTrigger>
+                              <TooltipContent className="text-xs">
+                                Dismiss permanently
+                              </TooltipContent>
+                            </Tooltip>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -1171,7 +1389,7 @@ export function DashboardClient() {
                   <TableHead className="w-[26%] pl-4">Company & Role</TableHead>
                   <TableHead className="w-[15%]">Location</TableHead>
                   <TableHead className="w-[15%]">Stage</TableHead>
-                  <TableHead className="w-[18%]">Notes</TableHead>
+                  <TableHead className="w-[16%]">Notes</TableHead>
                   <TableHead
                     className="w-[14%]"
                     aria-sort={
@@ -1200,7 +1418,7 @@ export function DashboardClient() {
                       )}
                     </button>
                   </TableHead>
-                  <TableHead className="w-[12%] pr-4 text-right">
+                  <TableHead className="w-[14%] pr-4 text-right">
                     Updated
                   </TableHead>
                 </TableRow>
@@ -1354,7 +1572,36 @@ export function DashboardClient() {
                           </Tooltip>
                         </TableCell>
                         <TableCell className="pr-4 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                          {formatShortDate(application.updated_at)}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <span>{formatShortDate(application.updated_at)}</span>
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    disabled={isBusy}
+                                    aria-label={`Dismiss ${internship.company} — ${internship.role}`}
+                                    onClick={(e) =>
+                                      handleRowDismiss(e, internship)
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.stopPropagation();
+                                      }
+                                    }}
+                                    className="text-muted-foreground/70 hover:bg-destructive/10 hover:text-destructive"
+                                  />
+                                }
+                              >
+                                <X className="size-3.5" />
+                              </TooltipTrigger>
+                              <TooltipContent className="text-xs">
+                                Dismiss permanently
+                              </TooltipContent>
+                            </Tooltip>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -1374,6 +1621,7 @@ export function DashboardClient() {
         onOpenChange={setDrawerOpen}
         onUpsertApplication={handleUpsertApplication}
         onRemoveApplication={handleRemoveApplication}
+        onDismissInternship={handleDismissInternship}
       />
 
       {/* Paste Email Text Modal */}
@@ -1383,6 +1631,44 @@ export function DashboardClient() {
         trackedRows={trackedRows}
         onApplyStatus={handleApplyEmailStatus}
       />
+
+      {/* Undo Dismiss Toast */}
+      {undoToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-3 rounded-lg border bg-card px-3.5 py-2.5 text-sm shadow-lg"
+        >
+          <span className="truncate text-foreground">
+            Dismissed <span className="font-medium">{undoToast.company}</span>
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={handleUndoDismiss}
+            className="shrink-0"
+          >
+            Undo
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Close notification"
+            onClick={() => {
+              if (undoTimerRef.current !== null) {
+                window.clearTimeout(undoTimerRef.current);
+                undoTimerRef.current = null;
+              }
+              setUndoToast(null);
+            }}
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

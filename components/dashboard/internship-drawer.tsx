@@ -56,6 +56,7 @@ interface InternshipDrawerProps {
     notes: string | null
   ) => Promise<void>;
   onRemoveApplication: (applicationId: string) => Promise<void>;
+  onDismissInternship: (internship: Internship) => Promise<void>;
 }
 
 export function InternshipDrawer({
@@ -65,6 +66,7 @@ export function InternshipDrawer({
   onOpenChange,
   onUpsertApplication,
   onRemoveApplication,
+  onDismissInternship,
 }: InternshipDrawerProps) {
   const bodyKey = `${internship?.id ?? "none"}-${application?.id ?? "none"}`;
 
@@ -81,6 +83,7 @@ export function InternshipDrawer({
             application={application}
             onUpsertApplication={onUpsertApplication}
             onRemoveApplication={onRemoveApplication}
+            onDismissInternship={onDismissInternship}
           />
         )}
       </SheetContent>
@@ -93,17 +96,20 @@ function InternshipDrawerBody({
   application,
   onUpsertApplication,
   onRemoveApplication,
+  onDismissInternship,
 }: {
   internship: Internship;
   application: Application | null;
   onUpsertApplication: InternshipDrawerProps["onUpsertApplication"];
   onRemoveApplication: InternshipDrawerProps["onRemoveApplication"];
+  onDismissInternship: InternshipDrawerProps["onDismissInternship"];
 }) {
   const [notes, setNotes] = useState(application?.notes ?? "");
   const [savingStage, setSavingStage] = useState(false);
   const [savingNotes, setSavingNotes] = useState(false);
   const [notesSaved, setNotesSaved] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const currentStageValue = application?.stage ?? "none";
@@ -177,6 +183,19 @@ function InternshipDrawerBody({
       );
     } finally {
       setRemoving(false);
+    }
+  }
+
+  async function handleDismiss() {
+    setActionError(null);
+    setDismissing(true);
+    try {
+      await onDismissInternship(internship);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Could not dismiss internship."
+      );
+      setDismissing(false);
     }
   }
 
@@ -375,11 +394,10 @@ function InternshipDrawerBody({
                         variant="ghost"
                         size="sm"
                         onClick={handleRemove}
-                        disabled={removing}
-                        className="text-muted-foreground hover:text-destructive"
+                        disabled={removing || dismissing}
+                        className="text-muted-foreground hover:text-foreground"
                       >
-                        <Trash2 className="size-3.5" />
-                        {removing ? "Removing..." : "Remove"}
+                        {removing ? "Removing..." : "Remove from tracker"}
                       </Button>
                     ) : (
                       <span className="text-xs text-muted-foreground">
@@ -417,27 +435,41 @@ function InternshipDrawerBody({
             </div>
 
             <SheetFooter className="border-t bg-muted/30 px-6 py-4">
-              <div className="flex w-full items-center gap-2">
-                <a
-                  href={internship.apply_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                >
-                  Apply Externally
-                  <ExternalLink className="size-3.5" />
-                </a>
-                {!application && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-9"
-                    disabled={savingStage}
-                    onClick={() => handleStageChange("saved")}
+              <div className="flex w-full flex-col gap-2">
+                <div className="flex w-full items-center gap-2">
+                  <a
+                    href={internship.apply_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
-                    {savingStage ? "Saving..." : "Save Role"}
-                  </Button>
-                )}
+                    Apply Externally
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                  {!application && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9"
+                      disabled={savingStage || dismissing}
+                      onClick={() => handleStageChange("saved")}
+                    >
+                      {savingStage ? "Saving..." : "Save Role"}
+                    </Button>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleDismiss}
+                  disabled={dismissing || removing || savingStage || savingNotes}
+                  title="Hide from dashboard and block future 12-hour scans"
+                  className="w-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2 className="size-3.5" />
+                  {dismissing ? "Dismissing..." : "Dismiss permanently"}
+                </Button>
               </div>
             </SheetFooter>
     </>
