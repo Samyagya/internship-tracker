@@ -2,6 +2,8 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Bookmark,
   CalendarClock,
   ChevronLeft,
@@ -35,8 +37,16 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   APPLICATION_STAGES,
+  formatFullDateTime,
+  formatRelativeTime,
   formatShortDate,
+  formatTrackedDate,
   getCompanyHostname,
   getMonthSortOrder,
   getStipendCategory,
@@ -58,6 +68,7 @@ type TabValue = "open" | "upcoming" | "tracker";
 type VerificationFilter = "all" | "verified" | "not_verified";
 type StipendFilter = "all" | "paid" | "unpaid";
 type StageFilter = "all" | ApplicationStage;
+type AddedSortOrder = "newest" | "oldest";
 
 const VERIFICATION_ITEMS = [
   { value: "all", label: "All statuses" },
@@ -131,6 +142,8 @@ export function DashboardClient() {
     useState<VerificationFilter>("all");
   const [stipendFilter, setStipendFilter] = useState<StipendFilter>("all");
   const [stageFilter, setStageFilter] = useState<StageFilter>("all");
+  const [addedSortOrder, setAddedSortOrder] =
+    useState<AddedSortOrder>("newest");
   const [currentPage, setCurrentPage] = useState(1);
   const openTableRef = useRef<HTMLDivElement>(null);
 
@@ -174,7 +187,7 @@ export function DashboardClient() {
       supabase
         .from("applications")
         .select("*")
-        .order("updated_at", { ascending: false }),
+        .order("created_at", { ascending: false }),
       supabase
         .from("historical_cycles")
         .select("*")
@@ -421,9 +434,17 @@ export function DashboardClient() {
   }, [trackedRows]);
 
   const filteredTrackedRows = useMemo(() => {
-    if (stageFilter === "all") return trackedRows;
-    return trackedRows.filter((row) => row.application.stage === stageFilter);
-  }, [trackedRows, stageFilter]);
+    const filtered =
+      stageFilter === "all"
+        ? trackedRows
+        : trackedRows.filter((row) => row.application.stage === stageFilter);
+
+    return [...filtered].sort((a, b) => {
+      const aTime = Date.parse(a.application.created_at) || 0;
+      const bTime = Date.parse(b.application.created_at) || 0;
+      return addedSortOrder === "newest" ? bTime - aTime : aTime - bTime;
+    });
+  }, [trackedRows, stageFilter, addedSortOrder]);
 
   const selectedInternship = selectedInternshipId
     ? internshipsById.get(selectedInternshipId) ?? null
@@ -484,7 +505,13 @@ export function DashboardClient() {
         } else {
           const { data, error: insertError } = await supabase
             .from("applications")
-            .insert({ internship_id: internshipId, stage, notes, updated_at: now })
+            .insert({
+              internship_id: internshipId,
+              stage,
+              notes,
+              created_at: now,
+              updated_at: now,
+            })
             .select("*")
             .single();
 
@@ -775,12 +802,12 @@ export function DashboardClient() {
             <Table className="lg:table-fixed">
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="w-[32%] pl-4">Company & Role</TableHead>
-                  <TableHead className="w-[18%]">Location</TableHead>
-                  <TableHead className="w-[16%]">Domain</TableHead>
+                  <TableHead className="w-[28%] pl-4">Company & Role</TableHead>
+                  <TableHead className="w-[16%]">Location</TableHead>
+                  <TableHead className="w-[14%]">Domain</TableHead>
                   <TableHead className="w-[13%]">Stipend</TableHead>
-                  <TableHead className="w-[12%]">Verification</TableHead>
-                  <TableHead className="w-[9%] pr-4 text-right">
+                  <TableHead className="w-[13%]">Verification</TableHead>
+                  <TableHead className="w-[16%] pr-4 text-right">
                     Tracker
                   </TableHead>
                 </TableRow>
@@ -895,9 +922,12 @@ export function DashboardClient() {
                             status={internship.verification_status}
                           />
                         </TableCell>
-                        <TableCell className="pr-4 text-right">
+                        <TableCell className="pr-4 text-right whitespace-nowrap">
                           {tracked ? (
-                            <StageBadge stage={tracked.stage} />
+                            <StageBadge
+                              stage={tracked.stage}
+                              trackedAt={tracked.created_at}
+                            />
                           ) : (
                             <Button
                               type="button"
@@ -1135,14 +1165,44 @@ export function DashboardClient() {
           </div>
 
           <div className="overflow-hidden rounded-lg border bg-card">
-            <Table>
+            <Table className="lg:table-fixed">
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="w-[32%] pl-4">Company & Role</TableHead>
-                  <TableHead>Location</TableHead>
-                  <TableHead>Stage</TableHead>
-                  <TableHead>Notes</TableHead>
-                  <TableHead className="pr-4 text-right">Updated</TableHead>
+                  <TableHead className="w-[26%] pl-4">Company & Role</TableHead>
+                  <TableHead className="w-[15%]">Location</TableHead>
+                  <TableHead className="w-[15%]">Stage</TableHead>
+                  <TableHead className="w-[18%]">Notes</TableHead>
+                  <TableHead
+                    className="w-[14%]"
+                    aria-sort={
+                      addedSortOrder === "newest" ? "descending" : "ascending"
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAddedSortOrder((prev) =>
+                          prev === "newest" ? "oldest" : "newest"
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-sm text-left font-medium transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      title={
+                        addedSortOrder === "newest"
+                          ? "Sorted newest first. Click to sort oldest first."
+                          : "Sorted oldest first. Click to sort newest first."
+                      }
+                    >
+                      <span>Added</span>
+                      {addedSortOrder === "newest" ? (
+                        <ArrowDown className="size-3.5 text-muted-foreground" />
+                      ) : (
+                        <ArrowUp className="size-3.5 text-muted-foreground" />
+                      )}
+                    </button>
+                  </TableHead>
+                  <TableHead className="w-[12%] pr-4 text-right">
+                    Updated
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -1160,16 +1220,20 @@ export function DashboardClient() {
                         <Skeleton className="h-7 w-28" />
                       </TableCell>
                       <TableCell>
-                        <Skeleton className="h-4 w-36" />
+                        <Skeleton className="h-4 w-32" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="mb-1 h-3.5 w-20" />
+                        <Skeleton className="h-3 w-12" />
                       </TableCell>
                       <TableCell className="pr-4 text-right">
-                        <Skeleton className="ml-auto h-4 w-20" />
+                        <Skeleton className="ml-auto h-4 w-16" />
                       </TableCell>
                     </TableRow>
                   ))
                 ) : filteredTrackedRows.length === 0 ? (
                   <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={5} className="py-12 text-center">
+                    <TableCell colSpan={6} className="py-12 text-center">
                       <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
                         <p className="text-sm font-medium text-foreground">
                           {stageFilter === "all"
@@ -1221,7 +1285,7 @@ export function DashboardClient() {
                         }}
                         className="cursor-pointer transition-colors hover:bg-muted/45 focus-visible:bg-muted/50 focus-visible:outline-none"
                       >
-                        <TableCell className="py-3 pl-4 align-middle">
+                        <TableCell className="py-3 pl-4 align-middle whitespace-normal break-words">
                           <div className="font-medium text-foreground">
                             {internship.company}
                           </div>
@@ -1229,7 +1293,7 @@ export function DashboardClient() {
                             {internship.role}
                           </div>
                         </TableCell>
-                        <TableCell className="text-sm text-foreground/90">
+                        <TableCell className="text-sm text-foreground/90 whitespace-normal break-words">
                           {internship.location}
                         </TableCell>
                         <TableCell onClick={(e) => e.stopPropagation()}>
@@ -1254,7 +1318,7 @@ export function DashboardClient() {
                           >
                             <SelectTrigger
                               aria-label={`Stage for ${internship.company}`}
-                              className="h-7 min-w-[124px] bg-card text-xs"
+                              className="h-7 w-full min-w-[116px] bg-card text-xs"
                             >
                               <SelectValue />
                             </SelectTrigger>
@@ -1267,10 +1331,29 @@ export function DashboardClient() {
                             </SelectContent>
                           </Select>
                         </TableCell>
-                        <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
+                        <TableCell className="truncate text-xs text-muted-foreground">
                           {application.notes?.trim() || "Click row to add notes"}
                         </TableCell>
-                        <TableCell className="pr-4 text-right text-xs text-muted-foreground tabular-nums">
+                        <TableCell className="whitespace-nowrap tabular-nums">
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <div className="inline-flex flex-col leading-tight">
+                                  <span className="text-xs font-medium text-foreground/90">
+                                    {formatTrackedDate(application.created_at)}
+                                  </span>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {formatRelativeTime(application.created_at)}
+                                  </span>
+                                </div>
+                              }
+                            />
+                            <TooltipContent className="text-xs tabular-nums">
+                              Added {formatFullDateTime(application.created_at)}
+                            </TooltipContent>
+                          </Tooltip>
+                        </TableCell>
+                        <TableCell className="pr-4 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums">
                           {formatShortDate(application.updated_at)}
                         </TableCell>
                       </TableRow>

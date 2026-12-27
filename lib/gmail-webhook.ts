@@ -392,13 +392,15 @@ export function createSupabaseGmailWebhookStore(): GmailWebhookStore {
     },
 
     async insertApplication(internshipId, stage, notes) {
+      const now = new Date().toISOString();
       const { data, error } = await supabase
         .from("applications")
         .insert({
           internship_id: internshipId,
           stage,
           notes,
-          updated_at: new Date().toISOString(),
+          created_at: now,
+          updated_at: now,
         })
         .select("id")
         .single();

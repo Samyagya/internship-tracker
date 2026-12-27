@@ -7,7 +7,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { STAGE_META, VERIFICATION_META } from "@/lib/constants";
+import {
+  STAGE_META,
+  VERIFICATION_META,
+  formatFullDateTime,
+  formatTrackedDateCompact,
+} from "@/lib/constants";
 import type { ApplicationStage, VerificationStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -53,22 +58,40 @@ export function VerificationBadge({
 
 export function StageBadge({
   stage,
+  trackedAt,
   className,
 }: {
   stage: ApplicationStage;
+  trackedAt?: string | null;
   className?: string;
 }) {
   const meta = STAGE_META[stage];
-  return (
+  const compactDate = trackedAt ? formatTrackedDateCompact(trackedAt) : null;
+  const showDate = Boolean(compactDate && compactDate !== "—");
+
+  const badge = (
     <Badge
       variant="outline"
       className={cn(
-        "rounded-full px-2 py-0.5 text-[11px] font-medium",
+        "rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap tabular-nums",
         meta.badgeClassName,
         className
       )}
     >
-      {meta.label}
+      {showDate ? `${meta.label} · ${compactDate}` : meta.label}
     </Badge>
+  );
+
+  if (!showDate || !trackedAt) return badge;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="inline-flex" />}>
+        {badge}
+      </TooltipTrigger>
+      <TooltipContent className="text-xs tabular-nums">
+        Added {formatFullDateTime(trackedAt)}
+      </TooltipContent>
+    </Tooltip>
   );
 }

@@ -28,6 +28,7 @@ export interface Application {
   internship_id: string;
   stage: ApplicationStage;
   notes: string | null;
+  created_at: string;
   updated_at: string;
 }
 
