@@ -165,6 +165,45 @@ If you fork or host this repository on GitHub, [`.github/workflows/refresh-inter
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY` — your Supabase anon / publishable public key.
 2. **Trigger manually anytime:** Open the **Actions** tab in your GitHub repository, select **Refresh Internships**, and click **Run workflow**.
 
+### Gmail Webhook Sync (Google Apps Script, v1.2)
+
+You can push recruiter emails from Gmail to `POST /api/gmail/webhook` using a personal Google Apps Script (no local Ollama dependency; uses the shared regex parser from `lib/email-parser.ts` and deduplicates via `gmail_webhook_events`).
+
+1. **Apply the migration:** Run [`supabase/migrations/002_gmail_webhook_events.sql`](supabase/migrations/002_gmail_webhook_events.sql) in the Supabase SQL Editor (creates `public.gmail_webhook_events` with a unique `message_id` constraint).
+2. **Set the shared secret:** Add a strong random value for `GMAIL_WEBHOOK_SECRET` in `.env.local` (and in your deployment environment variables if hosted).
+   - Requests without a matching `x-webhook-secret` header return `401` (verified with SHA-256 + `crypto.timingSafeEqual`).
+3. **Request & response format:**
+   - **Headers:** `Content-Type: application/json`, `x-webhook-secret: <your_secret>`
+   - **Body:** `{ "message_id": "<gmail-id>", "from": "...", "subject": "...", "date": "...", "body": "..." }`
+   - **Response (`200`):** `{ "ok": true, "matched": true|false, "status": "shortlisted"|"rejected"|null, "company": "..."|null, "message_id": "..." }` (includes `"duplicate": true` when `message_id` was already processed).
+4. **Google Apps Script setup:** Create a script at [script.google.com](https://script.google.com), store `WEBHOOK_URL` and `GMAIL_WEBHOOK_SECRET` in **Project Settings → Script Properties**, add a time-driven trigger (e.g., every 15 minutes), and POST each matching email with `UrlFetchApp.fetch`:
+   ```javascript
+   function syncInternshipEmails() {
+     const props = PropertiesService.getScriptProperties();
+     const url = props.getProperty("WEBHOOK_URL");
+     const secret = props.getProperty("GMAIL_WEBHOOK_SECRET");
+     const threads = GmailApp.search('newer_than:1d (interview OR shortlisted OR assessment OR "moving forward" OR unfortunately)', 0, 20);
+
+     for (const thread of threads) {
+       for (const msg of thread.getMessages()) {
+         UrlFetchApp.fetch(url, {
+           method: "post",
+           contentType: "application/json",
+           headers: { "x-webhook-secret": secret },
+           muteHttpExceptions: true,
+           payload: JSON.stringify({
+             message_id: msg.getId(),
+             from: msg.getFrom(),
+             subject: msg.getSubject(),
+             date: msg.getDate().toISOString(),
+             body: msg.getPlainBody(),
+           }),
+         });
+       }
+     }
+   }
+   ```
+
 ---
 
 ## 6. Folder Structure
