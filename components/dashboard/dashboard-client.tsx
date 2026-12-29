@@ -47,6 +47,7 @@ import {
   formatRelativeTime,
   formatShortDate,
   formatTrackedDate,
+  getCityBuckets,
   getCompanyHostname,
   getMonthSortOrder,
   getStipendCategory,
@@ -60,6 +61,7 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DomainFilter } from "./domain-filter";
+import { MultiSelectFilter } from "./multi-select-filter";
 import { InternshipDrawer } from "./internship-drawer";
 import { PasteEmailModal } from "./paste-email-modal";
 import { StageBadge, VerificationBadge } from "./status-badges";
@@ -140,7 +142,7 @@ export function DashboardClient() {
 
   // Filters (defaulting to All per PRD)
   const [searchQuery, setSearchQuery] = useState("");
-  const [locationFilter, setLocationFilter] = useState("all");
+  const [selectedCities, setSelectedCities] = useState<string[]>([]);
   const [selectedDomains, setSelectedDomains] = useState<string[]>([]);
   const [verificationFilter, setVerificationFilter] =
     useState<VerificationFilter>("all");
@@ -321,20 +323,24 @@ export function DashboardClient() {
     [internships, dismissedUrls]
   );
 
-  const locationOptions = useMemo(() => {
-    const unique = new Set<string>();
+  const cityOptions = useMemo(() => {
+    const counts = new Map<string, number>();
     for (const item of openInternships) {
-      if (item.location?.trim()) unique.add(item.location.trim());
+      const buckets = getCityBuckets(item.location);
+      for (const city of buckets) {
+        counts.set(city, (counts.get(city) ?? 0) + 1);
+      }
     }
-    const sorted = Array.from(unique)
-      .filter((loc) => loc.toLowerCase() !== "remote")
-      .sort((a, b) => a.localeCompare(b));
-    return [
-      { value: "all", label: "All locations" },
-      { value: "Remote", label: "Remote" },
-      ...sorted.map((loc) => ({ value: loc, label: loc })),
-    ];
-  }, [openInternships]);
+    for (const city of selectedCities) {
+      if (!counts.has(city)) counts.set(city, 0);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => {
+        if (b[1] !== a[1]) return b[1] - a[1];
+        return a[0].localeCompare(b[0]);
+      })
+      .map(([city, count]) => ({ value: city, label: city, count }));
+  }, [openInternships, selectedCities]);
 
   const domainOptions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -357,15 +363,16 @@ export function DashboardClient() {
 
   const filteredOpenInternships = useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
+    const selectedCityKeys = new Set(
+      selectedCities.map((c) => c.trim().toLowerCase())
+    );
     const selectedDomainKeys = new Set(
       selectedDomains.map((d) => d.trim().toLowerCase())
     );
     return openInternships.filter((item) => {
-      if (locationFilter !== "all") {
-        const loc = item.location.trim().toLowerCase();
-        if (locationFilter.toLowerCase() === "remote") {
-          if (!/\bremote\b/i.test(loc)) return false;
-        } else if (loc !== locationFilter.toLowerCase()) {
+      if (selectedCityKeys.size > 0) {
+        const buckets = getCityBuckets(item.location);
+        if (!buckets.some((city) => selectedCityKeys.has(city.toLowerCase()))) {
           return false;
         }
       }
@@ -403,7 +410,7 @@ export function DashboardClient() {
     });
   }, [
     openInternships,
-    locationFilter,
+    selectedCities,
     selectedDomains,
     verificationFilter,
     stipendFilter,
@@ -412,7 +419,7 @@ export function DashboardClient() {
 
   const hasActiveFilters =
     searchQuery.trim() !== "" ||
-    locationFilter !== "all" ||
+    selectedCities.length > 0 ||
     selectedDomains.length > 0 ||
     verificationFilter !== "all" ||
     stipendFilter !== "all";
@@ -458,7 +465,7 @@ export function DashboardClient() {
 
   function clearFilters() {
     setSearchQuery("");
-    setLocationFilter("all");
+    setSelectedCities([]);
     setSelectedDomains([]);
     setVerificationFilter("all");
     setStipendFilter("all");
@@ -862,7 +869,7 @@ export function DashboardClient() {
           {/* Dynamic Filter Toolbar */}
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-              <div className="relative w-full sm:w-48 lg:w-52 shrink-0">
+              <div className="relative w-full min-w-[160px] sm:w-44 lg:w-[172px] shrink-0">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   type="search"
@@ -871,34 +878,29 @@ export function DashboardClient() {
                     setSearchQuery(e.target.value);
                     setCurrentPage(1);
                   }}
-                  placeholder="Search company, role..."
+                  placeholder="Search company..."
                   aria-label="Search internships"
                   className="h-8 bg-card pl-8 text-sm"
                 />
               </div>
 
-              <Select
-                items={locationOptions}
-                value={locationFilter}
-                onValueChange={(value) => {
-                  setLocationFilter(value ?? "all");
+              <MultiSelectFilter
+                options={cityOptions}
+                selected={selectedCities}
+                onChange={(next) => {
+                  setSelectedCities(next);
                   setCurrentPage(1);
                 }}
-              >
-                <SelectTrigger
-                  aria-label="Filter by location"
-                  className="h-8 w-[140px] max-w-[168px] shrink-0 bg-card text-sm"
-                >
-                  <SelectValue placeholder="All locations" />
-                </SelectTrigger>
-                <SelectContent>
-                  {locationOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                allLabel="All Cities"
+                pluralLabel="Cities"
+                ariaLabel="Filter by city or remote"
+                popupAriaLabel="City and remote filter options"
+                groupAriaLabel="Cities and Remote"
+                searchPlaceholder="Filter cities..."
+                searchAriaLabel="Search cities"
+                emptyLabel="No matching cities"
+                triggerClassName="w-[130px] max-w-[152px]"
+              />
 
               <DomainFilter
                 options={domainOptions}
@@ -919,7 +921,7 @@ export function DashboardClient() {
               >
                 <SelectTrigger
                   aria-label="Filter by compensation"
-                  className="h-8 w-[152px] max-w-[168px] shrink-0 bg-card text-sm"
+                  className="h-8 w-[158px] max-w-[172px] shrink-0 bg-card text-sm"
                 >
                   <SelectValue placeholder="All compensation" />
                 </SelectTrigger>
@@ -942,7 +944,7 @@ export function DashboardClient() {
               >
                 <SelectTrigger
                   aria-label="Filter by verification status"
-                  className="h-8 w-[132px] max-w-[152px] shrink-0 bg-card text-sm"
+                  className="h-8 w-[126px] max-w-[144px] shrink-0 bg-card text-sm"
                 >
                   <SelectValue placeholder="All statuses" />
                 </SelectTrigger>
@@ -969,7 +971,7 @@ export function DashboardClient() {
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+            <div className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums lg:h-8 lg:self-start">
               <SlidersHorizontal className="size-3.5" />
               <span>
                 Showing {filteredOpenInternships.length} of{" "}

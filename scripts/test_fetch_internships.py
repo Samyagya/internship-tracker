@@ -431,7 +431,7 @@ class FetchInternshipsTests(unittest.TestCase):
                 side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows],
             ),
         ):
-            rc = fi.main(["--dry-run"])
+            rc = fi.main(["--dry-run", "--skip-ats"])
         self.assertEqual(rc, 0)
 
     def test_upsert_to_supabase_normalizes_url_and_key(self) -> None:
@@ -484,7 +484,7 @@ class FetchInternshipsTests(unittest.TestCase):
             patch.object(fi, "_fetch_source", return_value=[]),
             patch.object(fi, "upsert_to_supabase", return_value=0) as mock_upsert,
         ):
-            rc = fi.main([])
+            rc = fi.main(["--skip-ats"])
 
         self.assertEqual(rc, 0)
         mock_upsert.assert_called_once_with([], "https://proj.supabase.co", "svc-key")
@@ -593,7 +593,7 @@ class FetchInternshipsTests(unittest.TestCase):
             patch.object(fi, "fetch_verification_cache") as mock_cache,
             patch.object(fi, "verify_listings", side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows]) as mock_verify,
         ):
-            rc = fi.main(["--dry-run", "--no-cache"])
+            rc = fi.main(["--dry-run", "--no-cache", "--skip-ats"])
 
         self.assertEqual(rc, 0)
         mock_cache.assert_not_called()
@@ -616,7 +616,7 @@ class FetchInternshipsTests(unittest.TestCase):
             patch.object(fi, "fetch_verification_cache", return_value=cache),
             patch.object(fi, "verify_listings", side_effect=lambda rows, **_: [{**r, "verification_status": "not_verified"} for r in rows]) as mock_verify,
         ):
-            rc = fi.main(["--dry-run", "--verify-ttl-hours", "48"])
+            rc = fi.main(["--dry-run", "--verify-ttl-hours", "48", "--skip-ats"])
 
         self.assertEqual(rc, 0)
         checked_arg = mock_verify.call_args.args[0]
@@ -730,7 +730,7 @@ class FetchInternshipsTests(unittest.TestCase):
             ) as mock_verify,
             patch.object(fi, "upsert_to_supabase", return_value=1) as mock_upsert,
         ):
-            rc = fi.main([])
+            rc = fi.main(["--skip-ats"])
 
         self.assertEqual(rc, 0)
         checked_arg = mock_verify.call_args.args[0]
@@ -837,6 +837,347 @@ class FetchInternshipsTests(unittest.TestCase):
                 "Eka Care": "Healthcare / Bio",
             },
         )
+
+    def test_is_internship_role_filters_false_positives(self) -> None:
+        positives = [
+            "Software Engineer Intern",
+            "Summer 2027 Internship - Data Science",
+            "SDE_Intern",
+            "Product Design (Intern)",
+            "Engineering Apprentice",
+            "Apprenticeship Program - Operations",
+            "Management Trainee",
+            "Graduate Engineer Trainees",
+            "Interns - Backend Platform",
+        ]
+        for title in positives:
+            with self.subTest(positive=title):
+                self.assertTrue(fi.is_internship_role(title))
+
+        negatives = [
+            "",
+            "Internal Communications Manager",
+            "International Sales Director",
+            "Internet Security Engineer",
+            "Winter Operations Lead",
+            "Senior Software Engineer",
+            "Staff Backend Developer",
+            "Internal Audit Associate",
+        ]
+        for title in negatives:
+            with self.subTest(negative=title):
+                self.assertFalse(fi.is_internship_role(title))
+
+    def test_normalize_city_location_variants(self) -> None:
+        cases = [
+            ("Bangalore", "Bengaluru"),
+            ("Bangalore, Karnataka, India", "Bengaluru"),
+            ("Bengaluru, KA", "Bengaluru"),
+            ("BLR", "Bengaluru"),
+            ("Gurgaon", "Gurugram"),
+            ("Gurgaon, Haryana, India", "Gurugram"),
+            ("Gurugram, HR", "Gurugram"),
+            ("New Delhi, Delhi, India", "Delhi"),
+            ("Bombay", "Mumbai"),
+            ("Mumbai, MH, India", "Mumbai"),
+            ("Navi Mumbai", "Mumbai"),
+            ("Pune, Maharashtra", "Pune"),
+            ("Hyderabad, TS", "Hyderabad"),
+            ("Hyderabad, Telangana, India", "Hyderabad"),
+            ("Madras", "Chennai"),
+            ("Chennai, Tamil Nadu", "Chennai"),
+            ("Noida, UP", "Noida"),
+            ("Greater Noida", "Noida"),
+            ("Kolkata, West Bengal", "Kolkata"),
+            ("Remote - India", "Remote"),
+            ("Work from Home", "Remote"),
+            ("Anywhere", "Remote"),
+            ("Bengaluru / Remote", "Bengaluru, Remote"),
+            ("Bangalore, KA; Gurgaon, HR", "Bengaluru, Gurugram"),
+            (["Bangalore", "Bengaluru, KA"], "Bengaluru"),
+            (["Bengaluru", "Mumbai", "Pune"], "Bengaluru +2 more"),
+            ("", "Unspecified"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(fi.normalize_city_location(raw), expected)
+
+        self.assertEqual(fi.normalize_city_location("", is_remote=True), "Remote")
+        self.assertEqual(fi.normalize_city_location("Pune, MH", is_remote=True), "Pune, Remote")
+
+    def test_parse_greenhouse_board(self) -> None:
+        payload = json.dumps(
+            {
+                "jobs": [
+                    {
+                        "title": "Internal Communications Lead",
+                        "absolute_url": "https://boards.greenhouse.io/cloudsek/jobs/1",
+                        "location": {"name": "Bengaluru, Karnataka, India"},
+                    },
+                    {
+                        "title": "Security Researcher - Intern",
+                        "absolute_url": "https://boards.greenhouse.io/cloudsek/jobs/2",
+                        "location": {"name": "Bangalore, KA"},
+                        "departments": [{"name": "Security Research"}],
+                        "updated_at": "2026-12-28T10:00:00Z",
+                    },
+                    {
+                        "title": "Software Engineering Apprentice",
+                        "absolute_url": "https://boards.greenhouse.io/cloudsek/jobs/3",
+                        "location": {"name": "Gurgaon, Haryana"},
+                        "departments": [{"name": "Software Engineering"}],
+                    },
+                ]
+            }
+        )
+        rows = fi.parse_greenhouse_board(payload, company="CloudSEK", slug="cloudsek")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["company"], "CloudSEK")
+        self.assertEqual(rows[0]["location"], "Bengaluru")
+        self.assertEqual(rows[0]["domain"], "Security")
+        self.assertEqual(rows[0]["source_repo"], "https://boards.greenhouse.io/cloudsek")
+        self.assertIn("Updated: 2026-12-28", rows[0]["jd_summary"])
+        self.assertEqual(rows[1]["location"], "Gurugram")
+        self.assertEqual(rows[1]["domain"], "Engineering / SWE")
+
+    def test_parse_lever_board(self) -> None:
+        payload = json.dumps(
+            [
+                {
+                    "text": "International Growth Manager",
+                    "hostedUrl": "https://jobs.lever.co/paytm/1",
+                    "categories": {"location": "Noida, UP"},
+                },
+                {
+                    "text": "Product Management Intern",
+                    "hostedUrl": "https://jobs.lever.co/paytm/2",
+                    "workplaceType": "remote",
+                    "categories": {
+                        "location": "Bangalore, Karnataka",
+                        "allLocations": ["Bengaluru, KA"],
+                        "team": "Payments Product",
+                        "commitment": "Internship",
+                    },
+                    "descriptionPlain": "Work closely with product leads " + ("a" * 280),
+                },
+            ]
+        )
+        rows = fi.parse_lever_board(payload, company="Paytm", slug="paytm")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["company"], "Paytm")
+        self.assertEqual(rows[0]["location"], "Bengaluru, Remote")
+        self.assertEqual(rows[0]["domain"], "Product")
+        self.assertEqual(rows[0]["source_repo"], "https://jobs.lever.co/paytm")
+        self.assertIn("Team: Payments Product", rows[0]["jd_summary"])
+        self.assertIn("Type: Internship", rows[0]["jd_summary"])
+        self.assertLessEqual(len(rows[0]["jd_summary"]), 360)
+
+    def test_parse_ashby_board(self) -> None:
+        payload = json.dumps(
+            {
+                "jobs": [
+                    {
+                        "title": "AI Research Intern",
+                        "isListed": False,
+                        "jobUrl": "https://jobs.ashbyhq.com/sarvam/hidden",
+                        "location": "Bengaluru",
+                    },
+                    {
+                        "title": "Internal Tooling Engineer",
+                        "isListed": True,
+                        "jobUrl": "https://jobs.ashbyhq.com/sarvam/internal",
+                        "location": "Bengaluru",
+                    },
+                    {
+                        "title": "Machine Learning Intern",
+                        "isListed": True,
+                        "jobUrl": "https://jobs.ashbyhq.com/sarvam/ml-intern",
+                        "location": "Bangalore, KA",
+                        "secondaryLocations": [{"location": "New Delhi, Delhi"}],
+                        "isRemote": True,
+                        "department": "AI",
+                        "employmentType": "Intern",
+                        "publishedAt": "2026-12-20T08:00:00Z",
+                    },
+                ]
+            }
+        )
+        rows = fi.parse_ashby_board(payload, company="Sarvam AI", slug="sarvam")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["company"], "Sarvam AI")
+        self.assertEqual(rows[0]["location"], "Bengaluru +2 more")
+        self.assertEqual(rows[0]["domain"], "Data / AI / ML")
+        self.assertEqual(rows[0]["source_repo"], "https://jobs.ashbyhq.com/sarvam")
+        self.assertIn("Published: 2026-12-20", rows[0]["jd_summary"])
+
+    def test_ats_fetchers_handle_404_and_errors_gracefully(self) -> None:
+        gh_ok = json.dumps(
+            {
+                "jobs": [
+                    {
+                        "title": "Software Intern",
+                        "absolute_url": "https://boards.greenhouse.io/goodco/jobs/1",
+                        "location": {"name": "Pune, MH"},
+                    }
+                ]
+            }
+        )
+        lever_ok = json.dumps(
+            [
+                {
+                    "text": "Data Analyst Intern",
+                    "hostedUrl": "https://jobs.lever.co/goodlever/1",
+                    "categories": {"location": "Hyderabad, TS"},
+                }
+            ]
+        )
+        ashby_ok = json.dumps(
+            {
+                "jobs": [
+                    {
+                        "title": "Design Intern",
+                        "isListed": True,
+                        "jobUrl": "https://jobs.ashbyhq.com/goodashby/1",
+                        "location": "Remote - India",
+                    }
+                ]
+            }
+        )
+
+        def fake_get(url: str, timeout: int = 12) -> str:  # noqa: ARG001
+            if "missing" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            if "broken" in url:
+                raise TimeoutError("timed out")
+            if "greenhouse" in url:
+                return gh_ok
+            if "lever" in url:
+                return lever_ok
+            return ashby_ok
+
+        with patch.object(fi, "http_get_text", side_effect=fake_get):
+            gh_rows = fi.fetch_greenhouse_boards(
+                [{"name": "Missing", "slug": "missing"}, {"name": "GoodCo", "slug": "goodco"}]
+            )
+            lever_rows = fi.fetch_lever_boards(
+                [{"name": "Broken", "slug": "broken"}, {"name": "GoodLever", "slug": "goodlever"}]
+            )
+            ashby_rows = fi.fetch_ashby_boards(
+                [{"name": "Missing", "slug": "missing"}, {"name": "GoodAshby", "slug": "goodashby"}]
+            )
+
+        self.assertEqual([r["location"] for r in gh_rows], ["Pune"])
+        self.assertEqual([r["location"] for r in lever_rows], ["Hyderabad"])
+        self.assertEqual([r["location"] for r in ashby_rows], ["Remote"])
+
+    def test_parse_args_ats_flags_and_round_robin_limit(self) -> None:
+        defaults = fi.parse_args([])
+        self.assertEqual(defaults.limit_ats, 0)
+        self.assertFalse(defaults.skip_ats)
+
+        custom = fi.parse_args(["--limit-ats", "6", "--skip-ats"])
+        self.assertEqual(custom.limit_ats, 6)
+        self.assertTrue(custom.skip_ats)
+
+        import tempfile
+        from pathlib import Path
+
+        seed_data = {
+            "greenhouse": [{"name": "G1", "slug": "g1"}, {"name": "G2", "slug": "g2"}],
+            "lever": [{"name": "L1", "slug": "l1"}, {"name": "L2", "slug": "l2"}],
+            "ashby": [{"name": "A1", "slug": "a1"}, {"name": "A2", "slug": "a2"}],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            seed_path = Path(tmp) / "seed.json"
+            seed_path.write_text(json.dumps(seed_data), encoding="utf-8")
+            capped = fi.load_seed_ats_companies(seed_path, limit=4)
+            self.assertEqual([e["slug"] for e in capped["greenhouse"]], ["g1", "g2"])
+            self.assertEqual([e["slug"] for e in capped["lever"]], ["l1"])
+            self.assertEqual([e["slug"] for e in capped["ashby"]], ["a1"])
+
+    def test_main_ats_respects_dismiss_blocklist_and_cache(self) -> None:
+        now_ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        ats_rows = [
+            {
+                "company": "BlockedCo",
+                "role": "SWE Intern",
+                "domain": "Engineering / SWE",
+                "location": "Bengaluru",
+                "stipend": None,
+                "jd_summary": None,
+                "apply_url": "https://boards.greenhouse.io/blocked/jobs/1",
+                "source_repo": "https://boards.greenhouse.io/blocked",
+                "status": "open",
+            },
+            {
+                "company": "CachedCo",
+                "role": "ML Intern",
+                "domain": "Data / AI / ML",
+                "location": "Gurugram",
+                "stipend": None,
+                "jd_summary": None,
+                "apply_url": "https://jobs.lever.co/cached/2",
+                "source_repo": "https://jobs.lever.co/cached",
+                "status": "open",
+            },
+            {
+                "company": "NewCo",
+                "role": "Product Intern",
+                "domain": "Product",
+                "location": "Remote",
+                "stipend": None,
+                "jd_summary": None,
+                "apply_url": "https://jobs.ashbyhq.com/newco/3",
+                "source_repo": "https://jobs.ashbyhq.com/newco",
+                "status": "open",
+            },
+        ]
+        seed = {
+            "greenhouse": [{"name": "BlockedCo", "slug": "blocked"}],
+            "lever": [{"name": "CachedCo", "slug": "cached"}],
+            "ashby": [{"name": "NewCo", "slug": "newco"}],
+        }
+        with (
+            patch.object(fi, "load_env"),
+            patch.dict(
+                os.environ,
+                {
+                    "NEXT_PUBLIC_SUPABASE_URL": "https://demo.supabase.co",
+                    "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon",
+                },
+                clear=True,
+            ),
+            patch.object(fi, "_fetch_source", return_value=[]),
+            patch.object(fi, "load_seed_ats_companies", return_value=seed),
+            patch.object(fi, "fetch_greenhouse_boards", return_value=[ats_rows[0]]),
+            patch.object(fi, "fetch_lever_boards", return_value=[ats_rows[1]]),
+            patch.object(fi, "fetch_ashby_boards", return_value=[ats_rows[2]]),
+            patch.object(
+                fi,
+                "fetch_dismissed_urls",
+                return_value={"https://boards.greenhouse.io/blocked/jobs/1"},
+            ),
+            patch.object(
+                fi,
+                "fetch_verification_cache",
+                return_value={
+                    "https://jobs.lever.co/cached/2": {
+                        "verification_status": "verified",
+                        "created_at": now_ts,
+                    }
+                },
+            ),
+            patch.object(
+                fi,
+                "verify_listings",
+                side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows],
+            ) as mock_verify,
+        ):
+            rc = fi.main(["--dry-run"])
+
+        self.assertEqual(rc, 0)
+        checked = mock_verify.call_args.args[0]
+        self.assertEqual([r["company"] for r in checked], ["NewCo"])
 
 
 if __name__ == "__main__":

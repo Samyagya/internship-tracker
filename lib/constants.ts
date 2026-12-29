@@ -238,3 +238,86 @@ export function getStipendCategory(
   }
   return "not_revealed";
 }
+
+const CITY_ALIAS_RULES: readonly [string, RegExp][] = [
+  ["Remote", /\b(?:remote|work\s+from\s+home|wfh|distributed|anywhere)\b/i],
+  ["Bengaluru", /\b(?:bengaluru|bangalore|bangaluru|blr)\b/i],
+  ["Mumbai", /\b(?:mumbai|bombay|navi\s+mumbai|thane|bom)\b/i],
+  ["Pune", /\b(?:pune|poona|pnq)\b/i],
+  ["Gurugram", /\b(?:gurugram|gurgaon|ggn)\b/i],
+  ["Noida", /\b(?:greater\s+noida|noida)\b/i],
+  ["Delhi", /\b(?:new\s+delhi|delhi\s+ncr|delhi|ncr)\b/i],
+  ["Hyderabad", /\b(?:hyderabad|secunderabad|cyberabad|hyd)\b/i],
+  ["Chennai", /\b(?:chennai|madras|maa)\b/i],
+  ["Kolkata", /\b(?:kolkata|calcutta|ccu)\b/i],
+  ["Ahmedabad", /\b(?:ahmedabad|gandhinagar)\b/i],
+  ["Kochi", /\b(?:kochi|cochin|ernakulam)\b/i],
+  ["Jaipur", /\bjaipur\b/i],
+  ["Indore", /\bindore\b/i],
+  ["Chandigarh", /\b(?:chandigarh|mohali|panchkula)\b/i],
+  ["Coimbatore", /\bcoimbatore\b/i],
+  ["Thiruvananthapuram", /\b(?:thiruvananthapuram|trivandrum)\b/i],
+];
+
+const MORE_SUFFIX_RE = /\s*\+\d+\s+more\b/gi;
+const STATE_OR_COUNTRY_SUFFIX_RE =
+  /,\s*(?:india|in|karnataka|ka|maharashtra|mh|haryana|hr|uttar\s+pradesh|up|delhi|dl|telangana|ts|tg|tamil\s+nadu|tn|west\s+bengal|wb|gujarat|gj|kerala|kl|rajasthan|rj|madhya\s+pradesh|mp|punjab|pb|odisha|or|andhra\s+pradesh|ap)\b/gi;
+
+export function normalizeCityName(raw: string): string {
+  const stripped = raw
+    .replace(MORE_SUFFIX_RE, "")
+    .replace(/[\(\[].*?[\)\]]/g, " ")
+    .replace(STATE_OR_COUNTRY_SUFFIX_RE, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!stripped) return "Unspecified";
+
+  for (const [canonical, pattern] of CITY_ALIAS_RULES) {
+    if (canonical === "Remote") continue;
+    if (pattern.test(stripped)) return canonical;
+  }
+  if (CITY_ALIAS_RULES[0][1].test(stripped)) return "Remote";
+
+  const firstClause = stripped.split(",")[0].trim();
+  return firstClause || stripped;
+}
+
+export function getCityBuckets(location: string | null | undefined): string[] {
+  const raw = location?.trim() ?? "";
+  if (!raw) return ["Unspecified"];
+
+  const cleaned = raw.replace(MORE_SUFFIX_RE, "").trim();
+  if (!cleaned) return ["Unspecified"];
+
+  const buckets = new Set<string>();
+  const hasRemote = CITY_ALIAS_RULES[0][1].test(cleaned);
+
+  // Split multi-city strings on separators like "/" or ";" or "|", then check aliases.
+  const segments = cleaned
+    .split(/\s*[;/|]\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const segment of segments) {
+    let matchedAlias = false;
+    for (const [canonical, pattern] of CITY_ALIAS_RULES) {
+      if (canonical === "Remote") continue;
+      if (pattern.test(segment)) {
+        buckets.add(canonical);
+        matchedAlias = true;
+      }
+    }
+    if (!matchedAlias && !CITY_ALIAS_RULES[0][1].test(segment)) {
+      const normalized = normalizeCityName(segment);
+      if (normalized && normalized !== "Remote") {
+        buckets.add(normalized);
+      }
+    }
+  }
+
+  if (hasRemote) {
+    buckets.add("Remote");
+  }
+
+  return buckets.size > 0 ? Array.from(buckets) : ["Unspecified"];
+}

@@ -61,6 +61,47 @@ FAANG_README_URL = (
     "main/README.md"
 )
 
+SEED_ATS_COMPANIES_PATH = Path(__file__).resolve().parent / "seed_ats_companies.json"
+GREENHOUSE_API_URL = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
+LEVER_API_URL = "https://api.lever.co/v0/postings/{slug}?mode=json"
+ASHBY_API_URL = "https://api.ashbyhq.com/posting-api/job-board/{slug}"
+
+INTERN_TITLE_RE = re.compile(
+    r"(?<![a-zA-Z])(?:intern|interns|internship|internships|apprentice|apprenticeship|trainee|trainees)(?![a-zA-Z])",
+    re.IGNORECASE,
+)
+
+_REMOTE_RE = re.compile(
+    r"\b(?:remote|work\s+from\s+home|wfh|distributed|anywhere)\b",
+    re.IGNORECASE,
+)
+
+_CITY_ALIAS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Bengaluru", re.compile(r"\b(?:bengaluru|bangalore|bangaluru|blr)\b", re.IGNORECASE)),
+    ("Mumbai", re.compile(r"\b(?:mumbai|bombay|navi\s+mumbai|thane|bom)\b", re.IGNORECASE)),
+    ("Pune", re.compile(r"\b(?:pune|poona|pnq)\b", re.IGNORECASE)),
+    ("Gurugram", re.compile(r"\b(?:gurugram|gurgaon|ggn)\b", re.IGNORECASE)),
+    ("Noida", re.compile(r"\b(?:greater\s+noida|noida)\b", re.IGNORECASE)),
+    ("Delhi", re.compile(r"\b(?:new\s+delhi|delhi\s+ncr|delhi|ncr)\b", re.IGNORECASE)),
+    ("Hyderabad", re.compile(r"\b(?:hyderabad|secunderabad|cyberabad|hyd)\b", re.IGNORECASE)),
+    ("Chennai", re.compile(r"\b(?:chennai|madras|maa)\b", re.IGNORECASE)),
+    ("Kolkata", re.compile(r"\b(?:kolkata|calcutta|ccu)\b", re.IGNORECASE)),
+    ("Ahmedabad", re.compile(r"\b(?:ahmedabad|gandhinagar)\b", re.IGNORECASE)),
+    ("Kochi", re.compile(r"\b(?:kochi|cochin|ernakulam)\b", re.IGNORECASE)),
+    ("Jaipur", re.compile(r"\bjaipur\b", re.IGNORECASE)),
+    ("Indore", re.compile(r"\bindore\b", re.IGNORECASE)),
+    ("Chandigarh", re.compile(r"\b(?:chandigarh|mohali|panchkula)\b", re.IGNORECASE)),
+    ("Coimbatore", re.compile(r"\bcoimbatore\b", re.IGNORECASE)),
+    ("Thiruvananthapuram", re.compile(r"\b(?:thiruvananthapuram|trivandrum)\b", re.IGNORECASE)),
+)
+
+_INDIA_STATE_SUFFIX_RE = re.compile(
+    r",\s*(?:india|in|karnataka|ka|maharashtra|mh|haryana|hr|uttar\s+pradesh|up|"
+    r"delhi|dl|telangana|ts|tg|tamil\s+nadu|tn|west\s+bengal|wb|gujarat|gj|"
+    r"kerala|kl|rajasthan|rj|madhya\s+pradesh|mp|punjab|pb|odisha|or|andhra\s+pradesh|ap)\b",
+    re.IGNORECASE,
+)
+
 STANDARDIZED_DOMAINS = (
     "Engineering / SWE",
     "Data / AI / ML",
@@ -1208,6 +1249,461 @@ def parse_faang_markdown(
     return [row for _, row in parsed_rows]
 
 
+def is_internship_role(title: str | None) -> bool:
+    """Return True when title explicitly signals an intern/apprentice/trainee role."""
+    if not title:
+        return False
+    return bool(INTERN_TITLE_RE.search(title))
+
+
+def _normalize_single_city(raw: str) -> list[str]:
+    text = clean_text(raw)
+    if not text:
+        return []
+    stripped = re.sub(r"[\(\[].*?[\)\]]", " ", text)
+    stripped = _INDIA_STATE_SUFFIX_RE.sub("", stripped)
+    stripped = re.sub(r"\s+", " ", stripped).strip(" ,;-/")
+    has_remote = bool(_REMOTE_RE.search(text))
+
+    matched: list[str] = []
+    for canonical, pattern in _CITY_ALIAS_RULES:
+        if pattern.search(stripped):
+            matched.append(canonical)
+
+    if matched:
+        if has_remote and "Remote" not in matched:
+            matched.append("Remote")
+        return matched
+
+    if has_remote:
+        return ["Remote"]
+
+    return [stripped] if stripped else []
+
+
+def normalize_city_location(
+    raw: Any,
+    *,
+    is_remote: bool = False,
+    default: str = "Unspecified",
+) -> str:
+    """Normalize messy city/location strings into clean canonical city names."""
+    parts: list[str] = []
+    if isinstance(raw, list):
+        for entry in raw:
+            if entry is None:
+                continue
+            for chunk in re.split(r"\s*[;/|]\s*", str(entry)):
+                parts.extend(_normalize_single_city(chunk))
+    elif isinstance(raw, str) and raw.strip():
+        for chunk in re.split(r"\s*[;/|]\s*", raw):
+            parts.extend(_normalize_single_city(chunk))
+
+    if is_remote and "Remote" not in parts:
+        parts.append("Remote")
+
+    unique: list[str] = []
+    seen: set[str] = set()
+    for city in parts:
+        key = city.lower()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(city)
+
+    if not unique:
+        return "Remote" if is_remote else default
+    if len(unique) == 1:
+        return unique[0]
+    if len(unique) == 2 and len(", ".join(unique)) <= 48:
+        return ", ".join(unique)
+    return f"{unique[0]} +{len(unique) - 1} more"
+
+
+def _normalize_seed_entry(entry: Any) -> dict[str, str] | None:
+    if isinstance(entry, str):
+        slug = entry.strip()
+        if not slug:
+            return None
+        return {"name": slug.replace("-", " ").title(), "slug": slug, "city": ""}
+    if isinstance(entry, dict):
+        slug = str(entry.get("slug") or "").strip()
+        if not slug:
+            return None
+        name = clean_text(str(entry.get("name") or slug.replace("-", " ").title()))
+        city = clean_text(str(entry.get("city") or entry.get("hq") or ""))
+        return {"name": name or slug, "slug": slug, "city": city}
+    return None
+
+
+def load_seed_ats_companies(
+    path: Path = SEED_ATS_COMPANIES_PATH,
+    limit: int = 0,
+) -> dict[str, list[dict[str, str]]]:
+    """Load curated ATS board slugs grouped by provider, with optional round-robin cap."""
+    providers = ("greenhouse", "lever", "ashby")
+    if not path.is_file():
+        print(f"Warning: ATS seed file not found at {path}.", file=sys.stderr)
+        return {p: [] for p in providers}
+
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"Warning: failed to load ATS seed file {path}: {exc}", file=sys.stderr)
+        return {p: [] for p in providers}
+
+    grouped: dict[str, list[dict[str, str]]] = {p: [] for p in providers}
+    if isinstance(raw, dict):
+        for provider in providers:
+            items = raw.get(provider)
+            if not isinstance(items, list):
+                continue
+            seen_slugs: set[str] = set()
+            for item in items:
+                norm = _normalize_seed_entry(item)
+                if not norm or norm["slug"].lower() in seen_slugs:
+                    continue
+                seen_slugs.add(norm["slug"].lower())
+                grouped[provider].append(norm)
+
+    if limit <= 0:
+        return grouped
+
+    capped: dict[str, list[dict[str, str]]] = {p: [] for p in providers}
+    idx = 0
+    selected = 0
+    while selected < limit:
+        added_any = False
+        for provider in providers:
+            if selected >= limit:
+                break
+            entries = grouped[provider]
+            if idx < len(entries):
+                capped[provider].append(entries[idx])
+                selected += 1
+                added_any = True
+        if not added_any:
+            break
+        idx += 1
+    return capped
+
+
+def parse_greenhouse_board(
+    raw_json: str,
+    *,
+    company: str,
+    slug: str,
+    default_city: str = "Unspecified",
+) -> list[dict[str, Any]]:
+    """Parse internship postings from Greenhouse public boards API."""
+    payload = json.loads(raw_json)
+    jobs = payload.get("jobs") if isinstance(payload, dict) else None
+    if not isinstance(jobs, list):
+        return []
+
+    source_repo = f"https://boards.greenhouse.io/{slug}"
+    results: list[dict[str, Any]] = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        title = clean_text(str(job.get("title") or ""))
+        if not is_internship_role(title):
+            continue
+        apply_url = str(job.get("absolute_url") or "").strip()
+        if not is_http_url(apply_url):
+            continue
+
+        loc_obj = job.get("location")
+        raw_loc = loc_obj.get("name") if isinstance(loc_obj, dict) else loc_obj
+        location = normalize_city_location(raw_loc, default=default_city or "Unspecified")
+
+        dept_names: list[str] = []
+        depts = job.get("departments")
+        if isinstance(depts, list):
+            for d in depts:
+                if isinstance(d, dict) and d.get("name"):
+                    dept_names.append(clean_text(str(d["name"])))
+
+        summary_parts: list[str] = []
+        if dept_names:
+            summary_parts.append(f"Department: {', '.join(dept_names[:3])}")
+        updated_at = clean_text(str(job.get("updated_at") or ""))
+        if updated_at:
+            summary_parts.append(f"Updated: {updated_at[:10]}")
+        jd_summary = " | ".join(summary_parts) if summary_parts else None
+
+        domain = classify_domain(
+            dept_names[0] if dept_names else None,
+            role=title,
+            summary=jd_summary or "",
+        )
+        results.append(
+            _build_listing(
+                company=company,
+                role=title,
+                domain=domain,
+                location=location,
+                stipend=None,
+                jd_summary=jd_summary,
+                apply_url=apply_url,
+                source_repo=source_repo,
+            )
+        )
+    return results
+
+
+def parse_lever_board(
+    raw_json: str,
+    *,
+    company: str,
+    slug: str,
+    default_city: str = "Unspecified",
+) -> list[dict[str, Any]]:
+    """Parse internship postings from Lever public postings API."""
+    jobs = json.loads(raw_json)
+    if not isinstance(jobs, list):
+        return []
+
+    source_repo = f"https://jobs.lever.co/{slug}"
+    results: list[dict[str, Any]] = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        title = clean_text(str(job.get("text") or ""))
+        if not is_internship_role(title):
+            continue
+        apply_url = str(job.get("hostedUrl") or job.get("applyUrl") or "").strip()
+        if not is_http_url(apply_url):
+            continue
+
+        categories = job.get("categories") if isinstance(job.get("categories"), dict) else {}
+        workplace = clean_text(str(job.get("workplaceType") or "")).lower()
+        is_remote = workplace == "remote"
+
+        raw_locs: list[str] = []
+        if categories.get("location"):
+            raw_locs.append(str(categories["location"]))
+        all_locs = categories.get("allLocations")
+        if isinstance(all_locs, list):
+            for loc in all_locs:
+                if loc:
+                    raw_locs.append(str(loc))
+        location = normalize_city_location(
+            raw_locs if raw_locs else None,
+            is_remote=is_remote,
+            default=default_city or "Unspecified",
+        )
+
+        team = clean_text(str(categories.get("team") or ""))
+        dept = clean_text(str(categories.get("department") or ""))
+        commitment = clean_text(str(categories.get("commitment") or ""))
+        desc = clean_text(str(job.get("descriptionPlain") or ""))
+        if len(desc) > 240:
+            desc = desc[:237].rstrip() + "..."
+
+        summary_parts: list[str] = []
+        if dept or team:
+            summary_parts.append(f"Team: {team or dept}")
+        if commitment:
+            summary_parts.append(f"Type: {commitment}")
+        if desc:
+            summary_parts.append(desc)
+        jd_summary = " | ".join(summary_parts) if summary_parts else None
+        if jd_summary and len(jd_summary) > 360:
+            jd_summary = jd_summary[:357].rstrip() + "..."
+
+        domain = classify_domain(
+            team or dept or None,
+            role=title,
+            summary=f"{dept} {team} {desc}".strip(),
+        )
+        results.append(
+            _build_listing(
+                company=company,
+                role=title,
+                domain=domain,
+                location=location,
+                stipend=None,
+                jd_summary=jd_summary,
+                apply_url=apply_url,
+                source_repo=source_repo,
+            )
+        )
+    return results
+
+
+def parse_ashby_board(
+    raw_json: str,
+    *,
+    company: str,
+    slug: str,
+    default_city: str = "Unspecified",
+) -> list[dict[str, Any]]:
+    """Parse internship postings from Ashby public posting API."""
+    payload = json.loads(raw_json)
+    jobs = payload.get("jobs") if isinstance(payload, dict) else None
+    if not isinstance(jobs, list):
+        return []
+
+    source_repo = f"https://jobs.ashbyhq.com/{slug}"
+    results: list[dict[str, Any]] = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        if job.get("isListed") is False:
+            continue
+        title = clean_text(str(job.get("title") or ""))
+        if not is_internship_role(title):
+            continue
+        apply_url = str(job.get("jobUrl") or job.get("applyUrl") or "").strip()
+        if not is_http_url(apply_url):
+            continue
+
+        raw_locs: list[str] = []
+        if job.get("location"):
+            raw_locs.append(str(job["location"]))
+        secondary = job.get("secondaryLocations")
+        if isinstance(secondary, list):
+            for entry in secondary:
+                if isinstance(entry, dict) and entry.get("location"):
+                    raw_locs.append(str(entry["location"]))
+                elif isinstance(entry, str) and entry.strip():
+                    raw_locs.append(entry)
+
+        workplace = clean_text(str(job.get("workplaceType") or "")).lower()
+        is_remote = job.get("isRemote") is True or workplace == "remote"
+        location = normalize_city_location(
+            raw_locs if raw_locs else None,
+            is_remote=is_remote,
+            default=default_city or "Unspecified",
+        )
+
+        dept = clean_text(str(job.get("department") or ""))
+        team = clean_text(str(job.get("team") or ""))
+        emp_type = clean_text(str(job.get("employmentType") or ""))
+        published = clean_text(str(job.get("publishedAt") or ""))
+
+        summary_parts: list[str] = []
+        if team or dept:
+            summary_parts.append(f"Team: {team or dept}")
+        if emp_type:
+            summary_parts.append(f"Type: {emp_type}")
+        if published:
+            summary_parts.append(f"Published: {published[:10]}")
+        jd_summary = " | ".join(summary_parts) if summary_parts else None
+
+        domain = classify_domain(
+            team or dept or None,
+            role=title,
+            summary=f"{dept} {team}".strip(),
+        )
+        results.append(
+            _build_listing(
+                company=company,
+                role=title,
+                domain=domain,
+                location=location,
+                stipend=None,
+                jd_summary=jd_summary,
+                apply_url=apply_url,
+                source_repo=source_repo,
+            )
+        )
+    return results
+
+
+def _fetch_ats_boards(
+    provider: str,
+    companies: list[dict[str, str]],
+    url_template: str,
+    parser_fn: Any,
+    *,
+    timeout: int = 12,
+    max_workers: int = 8,
+) -> list[dict[str, Any]]:
+    if not companies:
+        return []
+
+    def _one(entry: dict[str, str]) -> list[dict[str, Any]]:
+        slug = entry["slug"]
+        company = entry.get("name") or slug
+        default_city = entry.get("city") or "Unspecified"
+        url = url_template.format(slug=urllib.parse.quote(slug, safe="-_"))
+        try:
+            raw = http_get_text(url, timeout=timeout)
+            return parser_fn(raw, company=company, slug=slug, default_city=default_city)
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            print(
+                f"  Warning: {provider}/{slug} returned HTTP {exc.code}; skipping.",
+                file=sys.stderr,
+            )
+            return []
+        except Exception as exc:
+            print(
+                f"  Warning: failed to fetch {provider}/{slug}: {exc}",
+                file=sys.stderr,
+            )
+            return []
+
+    rows: list[dict[str, Any]] = []
+    workers = max(1, min(max_workers, len(companies)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        for batch in pool.map(_one, companies):
+            rows.extend(batch)
+    return rows
+
+
+def fetch_greenhouse_boards(
+    companies: list[dict[str, str]],
+    *,
+    timeout: int = 12,
+    max_workers: int = 8,
+) -> list[dict[str, Any]]:
+    """Fetch internship roles from public Greenhouse job boards."""
+    return _fetch_ats_boards(
+        "greenhouse",
+        companies,
+        GREENHOUSE_API_URL,
+        parse_greenhouse_board,
+        timeout=timeout,
+        max_workers=max_workers,
+    )
+
+
+def fetch_lever_boards(
+    companies: list[dict[str, str]],
+    *,
+    timeout: int = 12,
+    max_workers: int = 8,
+) -> list[dict[str, Any]]:
+    """Fetch internship roles from public Lever job boards."""
+    return _fetch_ats_boards(
+        "lever",
+        companies,
+        LEVER_API_URL,
+        parse_lever_board,
+        timeout=timeout,
+        max_workers=max_workers,
+    )
+
+
+def fetch_ashby_boards(
+    companies: list[dict[str, str]],
+    *,
+    timeout: int = 12,
+    max_workers: int = 8,
+) -> list[dict[str, Any]]:
+    """Fetch internship roles from public Ashby job boards."""
+    return _fetch_ats_boards(
+        "ashby",
+        companies,
+        ASHBY_API_URL,
+        parse_ashby_board,
+        timeout=timeout,
+        max_workers=max_workers,
+    )
+
+
 def _host_matches(host: str, domain: str) -> bool:
     return host == domain or host.endswith(f".{domain}")
 
@@ -1602,6 +2098,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Max FAANG-2027-Internships-Tracker listings to fetch (newest first; 0 = all).",
     )
     parser.add_argument(
+        "--limit-ats",
+        type=int,
+        default=0,
+        help="Max total ATS seed companies to query across Greenhouse/Lever/Ashby (round-robin; 0 = all).",
+    )
+    parser.add_argument(
+        "--skip-ats",
+        action="store_true",
+        help="Skip fetching from curated Greenhouse/Lever/Ashby ATS seed boards.",
+    )
+    parser.add_argument(
         "--workers",
         type=int,
         default=12,
@@ -1681,6 +2188,23 @@ def main(argv: list[str] | None = None) -> int:
     all_rows: list[dict[str, Any]] = []
     for repo_name, url, parser_fn, limit, fetch_timeout in sources:
         all_rows.extend(_fetch_source(repo_name, url, parser_fn, limit, timeout=fetch_timeout))
+
+    if args.skip_ats:
+        print("Skipping ATS seed boards (--skip-ats).")
+    else:
+        ats_seed = load_seed_ats_companies(limit=args.limit_ats)
+        ats_fetchers = (
+            ("Greenhouse", ats_seed.get("greenhouse", []), fetch_greenhouse_boards),
+            ("Lever", ats_seed.get("lever", []), fetch_lever_boards),
+            ("Ashby", ats_seed.get("ashby", []), fetch_ashby_boards),
+        )
+        for label, entries, fetcher_fn in ats_fetchers:
+            if not entries:
+                continue
+            print(f"Fetching {len(entries)} {label} ATS boards...")
+            ats_rows = fetcher_fn(entries, timeout=12, max_workers=args.workers)
+            print(f"  Parsed {len(ats_rows)} {label} internship listings.")
+            all_rows.extend(ats_rows)
 
     combined = deduplicate_listings(all_rows)
     dismissed_urls: set[str] = set()
