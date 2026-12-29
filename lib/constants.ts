@@ -4,6 +4,27 @@ import type {
   VerificationStatus,
 } from "@/lib/types";
 
+export const STANDARDIZED_DOMAINS = [
+  "Engineering / SWE",
+  "Data / AI / ML",
+  "Security",
+  "Hardware",
+  "Mechanical / Core",
+  "Finance / Quant",
+  "Product",
+  "Design / UI-UX",
+  "Marketing",
+  "Sales / BizDev",
+  "Operations",
+  "HR / Recruiting",
+  "Content / Media",
+  "Legal",
+  "Healthcare / Bio",
+  "Consulting",
+  "Research",
+  "Other",
+] as const;
+
 export const APPLICATION_STAGES: {
   value: ApplicationStage;
   label: string;

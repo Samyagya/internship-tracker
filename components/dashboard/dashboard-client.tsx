@@ -59,6 +59,7 @@ import type {
   Internship,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { DomainFilter } from "./domain-filter";
 import { InternshipDrawer } from "./internship-drawer";
 import { PasteEmailModal } from "./paste-email-modal";
 import { StageBadge, VerificationBadge } from "./status-badges";
@@ -140,7 +141,7 @@ export function DashboardClient() {
   // Filters (defaulting to All per PRD)
   const [searchQuery, setSearchQuery] = useState("");
   const [locationFilter, setLocationFilter] = useState("all");
-  const [domainFilter, setDomainFilter] = useState("all");
+  const [selectedDomains, setSelectedDomains] = useState<string[]>([]);
   const [verificationFilter, setVerificationFilter] =
     useState<VerificationFilter>("all");
   const [stipendFilter, setStipendFilter] = useState<StipendFilter>("all");
@@ -336,22 +337,29 @@ export function DashboardClient() {
   }, [openInternships]);
 
   const domainOptions = useMemo(() => {
-    const unique = new Set<string>();
+    const counts = new Map<string, number>();
     for (const item of openInternships) {
-      if (item.domain?.trim()) unique.add(item.domain.trim());
+      const domain = item.domain?.trim() || "Other";
+      counts.set(domain, (counts.get(domain) ?? 0) + 1);
     }
-    return [
-      { value: "all", label: "All domains" },
-      ...Array.from(unique)
-        .sort((a, b) => a.localeCompare(b))
-        .map((domain) => ({ value: domain, label: domain })),
-    ];
-  }, [openInternships]);
+    for (const domain of selectedDomains) {
+      if (!counts.has(domain)) counts.set(domain, 0);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => {
+        if (b[1] !== a[1]) return b[1] - a[1];
+        return a[0].localeCompare(b[0]);
+      })
+      .map(([domain, count]) => ({ value: domain, label: domain, count }));
+  }, [openInternships, selectedDomains]);
 
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
   const filteredOpenInternships = useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
+    const selectedDomainKeys = new Set(
+      selectedDomains.map((d) => d.trim().toLowerCase())
+    );
     return openInternships.filter((item) => {
       if (locationFilter !== "all") {
         const loc = item.location.trim().toLowerCase();
@@ -361,8 +369,9 @@ export function DashboardClient() {
           return false;
         }
       }
-      if (domainFilter !== "all") {
-        if ((item.domain ?? "").trim().toLowerCase() !== domainFilter.toLowerCase()) {
+      if (selectedDomainKeys.size > 0) {
+        const itemDomain = (item.domain?.trim() || "Other").toLowerCase();
+        if (!selectedDomainKeys.has(itemDomain)) {
           return false;
         }
       }
@@ -395,7 +404,7 @@ export function DashboardClient() {
   }, [
     openInternships,
     locationFilter,
-    domainFilter,
+    selectedDomains,
     verificationFilter,
     stipendFilter,
     deferredSearchQuery,
@@ -404,7 +413,7 @@ export function DashboardClient() {
   const hasActiveFilters =
     searchQuery.trim() !== "" ||
     locationFilter !== "all" ||
-    domainFilter !== "all" ||
+    selectedDomains.length > 0 ||
     verificationFilter !== "all" ||
     stipendFilter !== "all";
 
@@ -450,7 +459,7 @@ export function DashboardClient() {
   function clearFilters() {
     setSearchQuery("");
     setLocationFilter("all");
-    setDomainFilter("all");
+    setSelectedDomains([]);
     setVerificationFilter("all");
     setStipendFilter("all");
     setCurrentPage(1);
@@ -852,8 +861,8 @@ export function DashboardClient() {
         <TabsContent value="open" className="space-y-4">
           {/* Dynamic Filter Toolbar */}
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-1 flex-wrap items-center gap-2">
-              <div className="relative w-full sm:w-52">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-48 lg:w-52 shrink-0">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   type="search"
@@ -878,7 +887,7 @@ export function DashboardClient() {
               >
                 <SelectTrigger
                   aria-label="Filter by location"
-                  className="h-8 min-w-[134px] bg-card text-sm"
+                  className="h-8 w-[140px] max-w-[168px] shrink-0 bg-card text-sm"
                 >
                   <SelectValue placeholder="All locations" />
                 </SelectTrigger>
@@ -891,28 +900,14 @@ export function DashboardClient() {
                 </SelectContent>
               </Select>
 
-              <Select
-                items={domainOptions}
-                value={domainFilter}
-                onValueChange={(value) => {
-                  setDomainFilter(value ?? "all");
+              <DomainFilter
+                options={domainOptions}
+                selected={selectedDomains}
+                onChange={(next) => {
+                  setSelectedDomains(next);
                   setCurrentPage(1);
                 }}
-              >
-                <SelectTrigger
-                  aria-label="Filter by domain"
-                  className="h-8 min-w-[126px] bg-card text-sm"
-                >
-                  <SelectValue placeholder="All domains" />
-                </SelectTrigger>
-                <SelectContent>
-                  {domainOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
 
               <Select
                 items={STIPEND_ITEMS}
@@ -924,7 +919,7 @@ export function DashboardClient() {
               >
                 <SelectTrigger
                   aria-label="Filter by compensation"
-                  className="h-8 min-w-[148px] bg-card text-sm"
+                  className="h-8 w-[152px] max-w-[168px] shrink-0 bg-card text-sm"
                 >
                   <SelectValue placeholder="All compensation" />
                 </SelectTrigger>
@@ -947,7 +942,7 @@ export function DashboardClient() {
               >
                 <SelectTrigger
                   aria-label="Filter by verification status"
-                  className="h-8 min-w-[124px] bg-card text-sm"
+                  className="h-8 w-[132px] max-w-[152px] shrink-0 bg-card text-sm"
                 >
                   <SelectValue placeholder="All statuses" />
                 </SelectTrigger>
@@ -966,7 +961,7 @@ export function DashboardClient() {
                   variant="ghost"
                   size="sm"
                   onClick={clearFilters}
-                  className="text-muted-foreground hover:text-foreground"
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
                 >
                   <X className="size-3.5" />
                   Clear

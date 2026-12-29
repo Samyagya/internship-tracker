@@ -61,14 +61,367 @@ FAANG_README_URL = (
     "main/README.md"
 )
 
-_SARTHZK_CATEGORY_MAP = {
-    "swe": "Software",
-    "data_ml": "AI/ML/Data",
+STANDARDIZED_DOMAINS = (
+    "Engineering / SWE",
+    "Data / AI / ML",
+    "Security",
+    "Hardware",
+    "Mechanical / Core",
+    "Finance / Quant",
+    "Product",
+    "Design / UI-UX",
+    "Marketing",
+    "Sales / BizDev",
+    "Operations",
+    "HR / Recruiting",
+    "Content / Media",
+    "Legal",
+    "Healthcare / Bio",
+    "Consulting",
+    "Research",
+    "Other",
+)
+
+# Exact normalized-category aliases emitted by the upstream feeds.
+_CATEGORY_DOMAIN_MAP: dict[str, str] = {
+    # SimplifyJobs / Internscan / FAANG / SearchTern
+    "software": "Engineering / SWE",
+    "software engineering": "Engineering / SWE",
+    "swe": "Engineering / SWE",
+    "backend": "Engineering / SWE",
+    "backend/infra": "Engineering / SWE",
+    "frontend": "Engineering / SWE",
+    "full stack": "Engineering / SWE",
+    "fullstack": "Engineering / SWE",
+    "mobile": "Engineering / SWE",
+    "qa": "Engineering / SWE",
+    "devops": "Engineering / SWE",
+    "cloud": "Engineering / SWE",
+    "it": "Engineering / SWE",
+    "it services": "Engineering / SWE",
+    "software engineering & technology": "Engineering / SWE",
+    "ai/ml/data": "Data / AI / ML",
+    "data/ml/ai": "Data / AI / ML",
+    "ai/ml": "Data / AI / ML",
+    "data": "Data / AI / ML",
+    "data_ml": "Data / AI / ML",
+    "data science": "Data / AI / ML",
+    "data science, ai & machine learning": "Data / AI / ML",
+    "machine learning": "Data / AI / ML",
+    "ai": "Data / AI / ML",
+    "analytics": "Data / AI / ML",
+    "business/analytics": "Data / AI / ML",
+    "security": "Security",
+    "cybersecurity": "Security",
+    "infosec": "Security",
     "hardware": "Hardware",
+    "hardware/silicon": "Hardware",
+    "hardware/embedded": "Hardware",
+    "semiconductor": "Hardware",
+    "semiconductor & tech": "Hardware",
+    "embedded": "Hardware",
+    "robotics": "Hardware",
+    "core": "Mechanical / Core",
+    "core engineering": "Mechanical / Core",
+    "mechanical": "Mechanical / Core",
+    "mechanical/core": "Mechanical / Core",
+    "engineering (mechanical, electrical, civil, industrial, aerospace)": "Mechanical / Core",
+    "quant": "Finance / Quant",
+    "finance": "Finance / Quant",
+    "finance/quant": "Finance / Quant",
+    "accounting": "Finance / Quant",
     "product": "Product",
-    "quant": "Quant",
-    "core": "Core Engineering",
-    "other": "General",
+    "product management": "Product",
+    "design": "Design / UI-UX",
+    "ui/ux": "Design / UI-UX",
+    "ux/ui": "Design / UI-UX",
+    "creative": "Design / UI-UX",
+    "design, ux/ui & creative": "Design / UI-UX",
+    "marketing": "Marketing",
+    "marketing/comms": "Marketing",
+    "marketing, communications & pr": "Marketing",
+    "sales": "Sales / BizDev",
+    "sales/business dev": "Sales / BizDev",
+    "sales & customer success": "Sales / BizDev",
+    "bizdev": "Sales / BizDev",
+    "operations": "Operations",
+    "supply chain": "Operations",
+    "logistics": "Operations",
+    "hr": "HR / Recruiting",
+    "human resources": "HR / Recruiting",
+    "recruiting": "HR / Recruiting",
+    "talent acquisition": "HR / Recruiting",
+    "content": "Content / Media",
+    "media": "Content / Media",
+    "content/media": "Content / Media",
+    "legal": "Legal",
+    "compliance": "Legal",
+    "healthcare": "Healthcare / Bio",
+    "biotech": "Healthcare / Bio",
+    "healthcare, clinical & public health": "Healthcare / Bio",
+    "consulting": "Consulting",
+    "business analysis, consulting & administration": "Consulting",
+    "research": "Research",
+}
+
+# Ordered regex rules applied to role titles (most specific first) and then as
+# a fallback to raw categories/summaries so ambiguous tags like "other",
+# "non_tech", "business", or "Product/Design" resolve accurately.
+_ROLE_DOMAIN_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    # HR / Recruiting (must precede Product/Operations so "Talent Acquisition - Product hiring" maps to HR)
+    (
+        "HR / Recruiting",
+        re.compile(
+            r"\b(?:human\s+resources|hr|talent\s+acquisition|recruiter|recruiting|"
+            r"recruitment|people\s+ops|people\s+operations|people\s+partner|"
+            r"employer\s+brand(?:ing)?|l&d|learning\s*(?:&|and)\s*development|"
+            r"payroll(?:\s*(?:&|and)\s*hr)?|compensation\s*(?:&|and)\s*benefits|"
+            r"university\s+relations|staffing)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Legal & Compliance (before Finance/Operations so AML, Patent, Tax Law, Counsel resolve cleanly)
+    (
+        "Legal",
+        re.compile(
+            r"\b(?:legal|law\s+(?:clerk|intern|fellow|student)|lawyer|attorney|"
+            r"counsel|paralegal|patent|trademark|intellectual\s+property|\bip\s+intern\b|"
+            r"\bogc\b|general\s+counsel|contracts?\s+(?:intern|analyst|specialist)|"
+            r"compliance|regulatory|corporate\s+governance|legal\s+governance|"
+            r"privacy\s+(?:intern|analyst|counsel)|"
+            r"\baml\s+(?:associate|analyst|intern|compliance|operations|specialist)\b|"
+            r"anti[- ]money\s+laundering|kyc\s+(?:intern|analyst)|ethics\s+&\s+compliance|"
+            r"public\s+policy|government\s+affairs)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Security (before Engineering / SWE)
+    (
+        "Security",
+        re.compile(
+            r"\b(?:cyber\s*security|infosec|information\s+security|appsec|"
+            r"application\s+security|cloud\s+security|network\s+security|"
+            r"security\s+(?:engineer|engineering|analyst|research(?:er)?|intern|ops|operations|architect)|"
+            r"threat\s+(?:advisor|analyst|intel|intelligence|hunter)|"
+            r"pen(?:etration)?\s*test(?:er|ing)?|red\s+team|blue\s+team|soc\s+analyst|"
+            r"vulnerability|offensive\s+security|incident\s+response|iam\s+intern|trust\s*&\s*safety)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Hardware & Silicon (before Design / UI-UX and SWE so "ASIC Design" / "RTL Design" / "PCB" match Hardware)
+    (
+        "Hardware",
+        re.compile(
+            r"\b(?:hardware|silicon|semiconductor|asic|fpga|rtl|verilog|systemverilog|"
+            r"vlsi|pcb|chip\s+design|circuit|analog\s+(?:design|engineer)|"
+            r"rf\s+engineer|board\s+design|validation\s+engineer|verification\s+engineer|"
+            r"firmware|embedded(?:\s+(?:software|systems|engineer))?|microcontroller|"
+            r"robotics|mechatronics|electrical\s+engineer(?:ing)?|electronics\s+engineer(?:ing)?|"
+            r"power\s+electronics|optical\s+engineer|photonics|sensors?|semiconductors|"
+            r"design\s+verification|physical\s+design|soc\s+design)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Mechanical / Core Engineering (before Engineering / SWE and Design)
+    (
+        "Mechanical / Core",
+        re.compile(
+            r"\b(?:mechanical|aerospace|aeronautical|automotive|civil\s+engineer(?:ing)?|"
+            r"structural\s+engineer(?:ing)?|chemical\s+eng(?:ineer(?:ing)?)?|"
+            r"industrial\s+engineer(?:ing)?|manufacturing|process\s+engineer(?:ing)?|"
+            r"materials?\s+(?:science|engineer(?:ing)?)|metallurg|thermal\s+engineer|"
+            r"hvac|cad\s+(?:design|engineer)?|solidworks|autocad|controls?\s+engineer|"
+            r"instrumentation|reliability\s+engineer|quality\s+engineer(?:ing)?|"
+            r"environmental\s+engineer|petroleum|mining\s+eng|energy\s+engineer|"
+            r"geotechnical|plumbing|fluid\s+dynamics|turbomachinery|core\s+eng(?:ineering)?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Healthcare / Bio
+    (
+        "Healthcare / Bio",
+        re.compile(
+            r"\b(?:healthcare|health\s*care|medical|clinical|biotech(?:nology)?|"
+            r"pharma(?:ceutical|cology)?|bioinformatics|computational\s+biology|"
+            r"biomedical|life\s+sciences?|biology|molecular|genomics|proteomics|"
+            r"public\s+health|epidemiolog|nursing|nurse|dental|dentistry|physician|"
+            r"dietitian|nutrition|wellness|therapist|therapy|mental\s+health|"
+            r"wet\s+lab|wetlab|neuroscience|immunology|oncology|cardiology|"
+            r"veterinar|biochemistry|microbiology|pathology|radiology)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Design / UI-UX (after Hardware/Mechanical so ASIC/CAD design don't collide)
+    (
+        "Design / UI-UX",
+        re.compile(
+            r"\b(?:ui\s*/\s*ux|ux\s*/\s*ui|\bui\b|\bux\b|user\s+experience|user\s+interface|"
+            r"product\s+design(?:er)?|graphic\s+design(?:er)?|visual\s+design(?:er)?|"
+            r"brand\s+design(?:er)?|interaction\s+design(?:er)?|motion\s+design(?:er)?|"
+            r"industrial\s+design(?:er)?|web\s+design(?:er)?|creative\s+(?:2d|3d|design|intern|director)|"
+            r"design\s+systems?|illustrator|animator|3d\s+artist|art\s+director|"
+            r"architecture\s+intern|architectural|interior\s+design|fashion\s+design|"
+            r"figma|user\s+research(?:er)?|design\s+research(?:er)?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Content / Media
+    (
+        "Content / Media",
+        re.compile(
+            r"\b(?:content\s+(?:writer|writing|creator|strateg|editor|intern|marketing|ops|operations|production)|"
+            r"copywrit(?:er|ing)|technical\s+writ(?:er|ing)|techpub|promo\s+writ(?:er|ing)|"
+            r"editorial|editor|journalis[mt]|reporter|media\s+(?:intern|producer|buyer|ops|relations)|"
+            r"video\s+(?:editor|producer|production)|audio\s+(?:editor|producer)|"
+            r"av\s+producer|podcast|social\s+media|storytell|film|photographer|"
+            r"broadcast|communications?\s+intern|script\s*writ|translator|"
+            r"(?:content|language|game)\s+localization)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Finance / Quant
+    (
+        "Finance / Quant",
+        re.compile(
+            r"\b(?:quant(?:itative)?|trader|trading|algorithmic\s+trading|"
+            r"actuar(?:y|ial)|investment\s+bank(?:ing)?|equity\s+research|"
+            r"private\s+equity|venture\s+capital|asset\s+management|wealth\s+management|"
+            r"portfolio\s+management|hedge\s+fund|capital\s+markets|fixed\s+income|"
+            r"treasury|corporate\s+finance|financial\s+(?:analyst|planning|modeling|intern)|"
+            r"finance\s+(?:intern|analyst|apprentice|operations|ops)|apprentice[- ]?finance|"
+            r"fp&a|\bcfo\b|audit(?:or|ing)?|\btax\b|income\s+tax|accounting|accountant|"
+            r"accounts?\s+(?:receivable|payable)|bookkeep|credit\s+(?:analyst|risk)|"
+            r"underwrit(?:er|ing)|risk\s+(?:analyst|management|quant)|investor\s+relations|"
+            r"m&a|mergers\s*&\s*acquisitions|valuation|derivatives|pricing\s+analyst|"
+            r"banking\s+intern|economics?\s+intern|economist|fintech\s+analyst)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Product Management (before Data/SWE so "AI Product Manager" matches Product)
+    (
+        "Product",
+        re.compile(
+            r"\b(?:product\s+(?:manager|management|owner|intern|specialist|analyst|ops|operations|"
+            r"innovation|development|strategy|marketing|lead)|"
+            r"\bapm\b|associate\s+product|\bpm\s+intern\b|technical\s+program\s+manager|\btpm\b|"
+            r"product\s+co-?op)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Consulting / Strategy (after Finance/Legal/Product so specific functional interns win)
+    (
+        "Consulting",
+        re.compile(
+            r"\b(?:consult(?:ing|ant)|advisory|management\s+consulting|strategy|"
+            r"business\s+consulting|transformation\s+delivery|corporate\s+strategy|"
+            r"strategic\s+initiatives|deals\s+advisory|management\s+trainee|business\s+analyst)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Marketing
+    (
+        "Marketing",
+        re.compile(
+            r"\b(?:marketing|growth\s+(?:intern|hacker|marketing|analyst|associate)|"
+            r"acquisition\s*(?:&|and)\s*growth|business\s+growth|performance\s+marketing|"
+            r"digital\s+marketing|brand\s+(?:intern|manager|marketing|strategy)|"
+            r"demand\s+gen(?:eration)?|\bseo\b|\bsem\b|public\s+relations|\bpr\s+intern\b|"
+            r"campaign|events?\s+(?:intern|marketing|coordinator)|field\s+marketing|"
+            r"market\s+research|consumer\s+insights|crm\s+(?:intern|marketing)|lifecycle\s+marketing|"
+            r"community\s+(?:manager|marketing|intern)|sponsorships?\s+intern|merchandising)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Sales / BizDev
+    (
+        "Sales / BizDev",
+        re.compile(
+            r"\b(?:sales|inside\s+sales|business\s+development|\bbd\b|biz\s*dev|"
+            r"account\s+(?:executive|development|manager|representative)|"
+            r"\bsdr\b|\bbdr\b|\badr\b|revenue\s+(?:intern|operations|enablement)|"
+            r"partnerships?|alliances?|channel\s+(?:partner|sales)|"
+            r"client\s+(?:services?|success|relations?|partner)|"
+            r"customer\s+(?:success|experience|support|relations?|care|advocate|solutions?)|"
+            r"solutions?\s+(?:consultant|engineer\s+intern|architect\s+intern)|"
+            r"pre[- ]?sales|go[- ]to[- ]market|\bgtm\b|commercial\s+intern|enterprise\s+sales)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Operations
+    (
+        "Operations",
+        re.compile(
+            r"\b(?:operations?|ops\s+intern|retail\s+ops|\bops\b|supply\s+chain|logistics|procurement|"
+            r"purchasing|sourcing\s+intern|inventory|warehouse|fulfillment|"
+            r"distribution|planning\s+(?:intern|analyst)|demand\s+planning|"
+            r"reconciliation|project\s+(?:management|manager|coordinator|intern)|"
+            r"program\s+(?:management|manager|coordinator|ops|operations)|"
+            r"business\s+operations|biz\s*ops|chief\s+of\s+staff|"
+            r"admin(?:istrative|istration)?\s+(?:intern|assistant|coordinator|ops)|"
+            r"category\s+(?:intern|management|manager)|vendor\s+management|"
+            r"fleet|facilities|real\s+estate|workplace|event\s+operations|trust\s+ops|\bhse\b|\behs\b)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Data / AI / ML
+    (
+        "Data / AI / ML",
+        re.compile(
+            r"\b(?:machine\s+learning|\bml\b|\bai\b|artificial\s+intelligence|"
+            r"deep\s+learning|data\s+scien(?:ce|tist)|data\s+analy(?:st|tics)|"
+            r"data\s+engineer(?:ing)?|data\s+platform|data\s+ops|data\s+intern|"
+            r"business\s+intelligence|\bbi\s+(?:analyst|developer|intern)\b|"
+            r"analytics\s+intern|\bnlp\b|natural\s+language|computer\s+vision|"
+            r"\bllm\b|generative\s+ai|genai|applied\s+scientist|research\s+scientist|"
+            r"mlops|decision\s+scien(?:ce|tist)|statistic(?:s|ian)|econometric|"
+            r"quantitative\s+research(?:er)?|big\s+data|data\s+visualization)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Engineering / SWE
+    (
+        "Engineering / SWE",
+        re.compile(
+            r"\b(?:software|swe|sde|developer|programmer|backend|back[- ]end|"
+            r"frontend|front[- ]end|full[- ]?stack|web\s+dev(?:eloper)?|"
+            r"mobile(?:\s+(?:engineer|developer|intern))?|ios\s+(?:engineer|developer|intern)|"
+            r"android\s+(?:engineer|developer|intern)|devops|site\s+reliability|\bsre\b|"
+            r"platform\s+engineer|infrastructure\s+engineer|cloud\s+engineer|"
+            r"systems?\s+engineer|network\s+engineer|database\s+engineer|"
+            r"qa\s+(?:engineer|intern|analyst|automation)|quality\s+assurance|\bsdet\b|"
+            r"test\s+(?:engineer|automation)|automation\s+engineer|release\s+engineer|"
+            r"forward\s+deployed|solutions?\s+engineer|integration\s+engineer|"
+            r"computer\s+science|it\s+(?:intern|support|analyst|engineer|services)|"
+            r"information\s+technology|cyber\s*physical|application\s+engineer|"
+            r"blockchain|web3|game\s+(?:dev|developer|engineer)|graphics\s+engineer|"
+            r"compiler|kernel|distributed\s+systems|site\s+engineer|dt\s+intern|engineering\s+intern)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    # Research (generic academic/fellowship research)
+    (
+        "Research",
+        re.compile(
+            r"\b(?:research(?:er)?|r&d|fellowship|summer\s+fellow|scientist|academic\s+intern|phd\s+intern)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+_COARSE_CATEGORIES = {
+    "",
+    "other",
+    "general",
+    "corporate",
+    "non_tech",
+    "non-tech",
+    "nontech",
+    "business",
+    "other professional",
+    "unclassified",
+    "n/a",
+    "none",
+    "unknown",
 }
 
 USER_AGENT = (
@@ -285,6 +638,70 @@ def normalize_domain(raw: str | None, default: str | None = None) -> str | None:
     return text or default
 
 
+def _clean_ascii(raw: str | None) -> str:
+    if not raw:
+        return ""
+    text = strip_leading_symbols(raw)
+    text = re.sub(r"[^\x20-\x7E]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return NON_TEXT_PREFIX_RE.sub("", text).strip()
+
+
+def _match_domain_rules(text: str) -> str | None:
+    if not text:
+        return None
+    for domain, pattern in _ROLE_DOMAIN_RULES:
+        if pattern.search(text):
+            return domain
+    return None
+
+
+def classify_domain(
+    raw_category: str | None = None,
+    *,
+    role: str = "",
+    summary: str = "",
+    source_default: str = "Other",
+    preserve_research: bool = False,
+) -> str:
+    """Map raw category tags, role titles, and summaries into a standardized domain.
+
+    Priority:
+      1. Optional research preservation (for dedicated research internship tables).
+      2. Role-title keyword rules (fixes coarse tags like 'other'/'non_tech'/'marketing').
+      3. Normalized raw category exact lookup and keyword rules.
+      4. Summary keyword rules fallback.
+      5. Clean source_default ('Other' by default).
+    """
+    if preserve_research:
+        return "Research"
+
+    cleaned_role = _clean_ascii(role)
+    role_match = _match_domain_rules(cleaned_role)
+    cleaned_cat = _clean_ascii(raw_category)
+    cat_key = cleaned_cat.lower()
+
+    cat_domain: str | None = None
+    if cat_key and cat_key not in _COARSE_CATEGORIES:
+        cat_domain = _CATEGORY_DOMAIN_MAP.get(cat_key) or _match_domain_rules(cleaned_cat)
+
+    # Generic "Research" in a title should not override a more specific category like "AI/ML".
+    if role_match == "Research" and cat_domain and cat_domain != "Research":
+        return cat_domain
+    if role_match:
+        return role_match
+    if cat_domain:
+        return cat_domain
+
+    cleaned_summary = _clean_ascii(summary)
+    summary_match = _match_domain_rules(cleaned_summary)
+    if summary_match:
+        return summary_match
+
+    # Only trust a non-coarse unknown fallback if it's already standardized.
+    return source_default if source_default in STANDARDIZED_DOMAINS else "Other"
+
+
 def parse_simplify_listings(
     raw_json: str,
     limit: int = 0,
@@ -312,7 +729,6 @@ def parse_simplify_listings(
     for item in active:
         company = clean_text(str(item.get("company_name") or "")) or "Unknown"
         role = clean_text(str(item.get("title") or "")) or "Internship"
-        domain = normalize_domain(item.get("category"), default="Software")
         location = format_locations(item.get("locations"))
 
         summary_parts: list[str] = []
@@ -325,6 +741,12 @@ def parse_simplify_listings(
         degrees = [str(d).strip() for d in (item.get("degrees") or []) if str(d).strip()]
         if degrees:
             summary_parts.append(f"Degrees: {', '.join(degrees)}")
+        jd_summary = " | ".join(summary_parts) if summary_parts else None
+        domain = classify_domain(
+            item.get("category"),
+            role=role,
+            summary=jd_summary or "",
+        )
 
         results.append(
             {
@@ -333,7 +755,7 @@ def parse_simplify_listings(
                 "domain": domain,
                 "location": location,
                 "stipend": None,
-                "jd_summary": " | ".join(summary_parts) if summary_parts else None,
+                "jd_summary": jd_summary,
                 "apply_url": item["url"].strip(),
                 "source_repo": source_repo,
                 "status": "open",
@@ -425,9 +847,13 @@ def parse_vikash_markdown(
             stipend = clean_text(cells[2]) if len(cells) > 2 else ""
             opportunities = clean_text(cells[3]) if len(cells) > 3 else ""
             location = "India" if "india" in name.lower() else "Global"
-            domain = normalize_domain(industry, default="Corporate")
             role = "Internship Program"
             jd_summary = opportunities or None
+            domain = classify_domain(
+                industry,
+                role=role,
+                summary=opportunities,
+            )
             company = name
         else:
             fields = clean_text(cells[1]) if len(cells) > 1 else ""
@@ -503,7 +929,6 @@ def parse_sarthzk_listings(
         company = clean_text(str(item.get("company") or "")) or "Unknown"
         role = clean_text(str(item.get("title") or "")) or "Internship"
         raw_cat = str(item.get("category") or "").strip().lower()
-        domain = _SARTHZK_CATEGORY_MAP.get(raw_cat) or normalize_domain(raw_cat, default="Software")
         location = format_locations(item.get("locations"))
         if location == "Unspecified" and item.get("is_remote") is True:
             location = "Remote"
@@ -531,6 +956,12 @@ def parse_sarthzk_listings(
             clean_skills = [clean_text(str(s)) for s in skills[:6] if str(s).strip()]
             if clean_skills:
                 summary_parts.append(f"Skills: {', '.join(clean_skills)}")
+        jd_summary = " | ".join(summary_parts) if summary_parts else None
+        domain = classify_domain(
+            raw_cat,
+            role=role,
+            summary=jd_summary or "",
+        )
 
         results.append(
             _build_listing(
@@ -539,7 +970,7 @@ def parse_sarthzk_listings(
                 domain=domain,
                 location=location,
                 stipend=stipend,
-                jd_summary=" | ".join(summary_parts) if summary_parts else None,
+                jd_summary=jd_summary,
                 apply_url=item["url"],
                 source_repo=source_repo,
             )
@@ -592,7 +1023,6 @@ def parse_internscan_listings(
     for item in active:
         company = clean_text(str(item.get("company") or "")) or "Unknown"
         role = clean_text(str(item.get("title") or "")) or "Internship"
-        domain = normalize_domain(item.get("category"), default="Software")
         location = format_locations(item.get("locations"))
         if location == "Unspecified" and item.get("city_tag"):
             location = clean_text(str(item.get("city_tag"))) or "Unspecified"
@@ -607,6 +1037,12 @@ def parse_internscan_listings(
         posted = clean_text(str(item.get("posted") or ""))
         if posted:
             summary_parts.append(f"Posted: {posted}")
+        jd_summary = " | ".join(summary_parts) if summary_parts else None
+        domain = classify_domain(
+            item.get("category"),
+            role=role,
+            summary=jd_summary or "",
+        )
 
         results.append(
             _build_listing(
@@ -615,7 +1051,7 @@ def parse_internscan_listings(
                 domain=domain,
                 location=location,
                 stipend=None,
-                jd_summary=" | ".join(summary_parts) if summary_parts else None,
+                jd_summary=jd_summary,
                 apply_url=item["url"],
                 source_repo=source_repo,
             )
@@ -653,10 +1089,6 @@ def parse_searchtern_listings(
     for item in active:
         company = clean_text(str(item.get("company") or "")) or "Unknown"
         role = clean_text(str(item.get("role") or "")) or "Internship"
-        domain = normalize_domain(
-            item.get("category") or item.get("career_family"),
-            default="Software",
-        )
         location = clean_text(str(item.get("location") or ""))
         if not location:
             is_remote = str(item.get("is_remote") or "").strip().lower() == "true" or item.get("is_remote") is True
@@ -670,6 +1102,12 @@ def parse_searchtern_listings(
         desc = clean_text(str(item.get("description") or ""))
         if len(desc) > 280:
             desc = desc[:277].rstrip() + "..."
+        raw_cat = item.get("category") or item.get("career_family")
+        domain = classify_domain(
+            raw_cat,
+            role=role,
+            summary=f"{item.get('career_family') or ''} {desc}".strip(),
+        )
 
         results.append(
             _build_listing(
@@ -736,7 +1174,7 @@ def parse_faang_markdown(
             continue
 
         role = clean_text(match.group(1)) or "Internship"
-        domain = normalize_domain(cells[1] if len(cells) > 1 else "", default="Software")
+        raw_domain = cells[1] if len(cells) > 1 else ""
         degree = clean_text(cells[2]) if len(cells) > 2 else ""
         location = clean_text(cells[3]) if len(cells) > 3 else ""
         if not location or location in ("—", "-", "N/A"):
@@ -749,6 +1187,8 @@ def parse_faang_markdown(
             summary_parts.append(f"Degree: {degree}")
         if posted and posted not in ("—", "-", "N/A"):
             summary_parts.append(f"Posted: {posted}")
+        jd_summary = " | ".join(summary_parts) if summary_parts else None
+        domain = classify_domain(raw_domain, role=role, summary=jd_summary or "")
 
         row = _build_listing(
             company=current_company,
@@ -756,7 +1196,7 @@ def parse_faang_markdown(
             domain=domain,
             location=location,
             stipend=None,
-            jd_summary=" | ".join(summary_parts) if summary_parts else None,
+            jd_summary=jd_summary,
             apply_url=url,
             source_repo=source_repo,
         )

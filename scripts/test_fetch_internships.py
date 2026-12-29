@@ -84,9 +84,10 @@ class FetchInternshipsTests(unittest.TestCase):
         rows = fi.parse_simplify_listings(payload, limit=10)
         self.assertEqual([r["company"] for r in rows], ["NewerCo", "OlderCo"])
         self.assertEqual(rows[0]["location"], "NYC +2 more")
+        self.assertEqual(rows[0]["domain"], "Data / AI / ML")
         self.assertIn("Sponsorship: Does Not Offer Sponsorship", rows[0]["jd_summary"])
         self.assertEqual(rows[1]["location"], "Remote")
-        self.assertEqual(rows[1]["domain"], "Software")
+        self.assertEqual(rows[1]["domain"], "Engineering / SWE")
         self.assertIsNone(rows[1]["stipend"])
 
     def test_parse_vikash_markdown_corporate_and_research(self) -> None:
@@ -109,6 +110,7 @@ class FetchInternshipsTests(unittest.TestCase):
         rows = fi.parse_vikash_markdown(md)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["company"], "Google India")
+        self.assertEqual(rows[0]["domain"], "Engineering / SWE")
         self.assertEqual(rows[0]["location"], "India")
         self.assertEqual(rows[0]["stipend"], "₹30k - ₹60k+")
         self.assertEqual(rows[1]["company"], "IISc SRFP")
@@ -209,14 +211,14 @@ class FetchInternshipsTests(unittest.TestCase):
         )
         rows = fi.parse_sarthzk_listings(payload)
         self.assertEqual([r["company"] for r in rows], ["Enterpret", "EarlyCo"])
-        self.assertEqual(rows[0]["domain"], "AI/ML/Data")
+        self.assertEqual(rows[0]["domain"], "Data / AI / ML")
         self.assertEqual(rows[0]["location"], "Bengaluru")
         self.assertEqual(rows[0]["stipend"], "Competitive internship stipend.")
         self.assertIn("Term: six month", rows[0]["jd_summary"])
         self.assertIn("Skills: Python, LLMs", rows[0]["jd_summary"])
         self.assertEqual(rows[0]["source_repo"], fi.SARTHZK_REPO)
         self.assertEqual(rows[1]["location"], "Remote")
-        self.assertEqual(rows[1]["domain"], "Software")
+        self.assertEqual(rows[1]["domain"], "Engineering / SWE")
         self.assertIsNone(rows[1]["stipend"])
 
     def test_parse_internscan_listings_supports_active_and_latest_schemas(self) -> None:
@@ -257,7 +259,8 @@ class FetchInternshipsTests(unittest.TestCase):
         rows = fi.parse_internscan_listings(active_payload, limit=10)
         self.assertEqual([r["company"] for r in rows], ["Microsoft", "CloudSEK"])
         self.assertEqual(rows[0]["location"], "Cambridge / Oxford")
-        self.assertEqual(rows[0]["domain"], "AI/ML")
+        self.assertEqual(rows[0]["domain"], "Data / AI / ML")
+        self.assertEqual(rows[1]["domain"], "Security")
         self.assertIn("Country: UK", rows[0]["jd_summary"])
         self.assertEqual(rows[1]["source_repo"], fi.INTERNSCAN_REPO)
 
@@ -334,7 +337,7 @@ class FetchInternshipsTests(unittest.TestCase):
         self.assertEqual(rows[0]["company"], "Affirm")
         self.assertEqual(rows[0]["location"], "Remote")
         self.assertEqual(rows[0]["stipend"], "USD 45-55")
-        self.assertEqual(rows[0]["domain"], "Software Engineering")
+        self.assertEqual(rows[0]["domain"], "Engineering / SWE")
         self.assertTrue(rows[0]["jd_summary"].endswith("..."))
         self.assertLessEqual(len(rows[0]["jd_summary"]), 280)
         self.assertEqual(rows[0]["source_repo"], fi.SEARCHTERN_REPO)
@@ -372,7 +375,7 @@ class FetchInternshipsTests(unittest.TestCase):
             ("Airbnb", "Data Science Intern (PhD)"),
             ("Adobe", "2027 Intern - Research Scientist"),
         ])
-        self.assertEqual(rows[0]["domain"], "Data")
+        self.assertEqual(rows[0]["domain"], "Data / AI / ML")
         self.assertEqual(rows[0]["location"], "San Francisco, CA")
         self.assertEqual(rows[0]["jd_summary"], "Degree: PhD | Posted: 2026-12-21")
         self.assertEqual(rows[1]["jd_summary"], "Posted: 2026-11-13")
@@ -734,6 +737,106 @@ class FetchInternshipsTests(unittest.TestCase):
         self.assertEqual([r["company"] for r in checked_arg], ["Keep"])
         upserted_arg = mock_upsert.call_args.args[0]
         self.assertEqual([r["company"] for r in upserted_arg], ["Keep"])
+
+    def test_classify_domain_standardized_all_domains(self) -> None:
+        cases = [
+            # (raw_category, role, summary, expected)
+            ("Software", "Backend Engineer Intern", "", "Engineering / SWE"),
+            ("data_ml", "Applied ML Scientist Intern", "", "Data / AI / ML"),
+            ("other", "Customer Threat Advisor - Intern (Offensive)", "", "Security"),
+            ("칩 Semiconductor & Tech", "ASIC Design Verification Intern", "", "Hardware"),
+            ("core", "Mechanical Intern", "", "Mechanical / Core"),
+            ("finance", "Corporate Finance Intern", "", "Finance / Quant"),
+            ("non_tech", "Oliver Wyman - Actuarial Intern - Life", "", "Finance / Quant"),
+            ("Product", "AI Product Manager Intern", "", "Product"),
+            ("marketing", "Graphic Designer - Intern", "", "Design / UI-UX"),
+            ("non_tech", "Springboard Internship - Creative 2D", "", "Design / UI-UX"),
+            ("marketing", "Acquisition & Growth Intern", "", "Marketing"),
+            ("business", "Inside Sales - Internship", "", "Sales / BizDev"),
+            ("other", "Customer Experience Intern", "", "Sales / BizDev"),
+            ("business", "B2B Logistics Operations Intern", "", "Operations"),
+            ("hr", "Talent Acquisition Intern - Product hiring", "", "HR / Recruiting"),
+            ("non_tech", "Promo Writing Intern - Non Fiction", "", "Content / Media"),
+            ("other", "AV Producer INTERN", "", "Content / Media"),
+            ("business", "Interim Patent Intern", "", "Legal"),
+            ("business", "AML Associate Intern", "", "Legal"),
+            ("non_tech", "Medical Intern - Health & Technology", "", "Healthcare / Bio"),
+            ("non_tech", "Summer intern - Business Consulting - Strategy", "", "Consulting"),
+            ("non_tech", "Springboard Internship - Strategy", "", "Consulting"),
+            ("other", "Apprentice, Insurance Client Services", "", "Sales / BizDev"),
+            ("other", "Apprentice - Retail Ops", "", "Operations"),
+            ("AI/ML", "Research Intern", "", "Data / AI / ML"),
+            ("AI/ML/Data", "Data Governance Intern", "", "Data / AI / ML"),
+            ("AI/ML/Data", "Research Scientist Intern - Computational Photography & Computer Vision", "", "Data / AI / ML"),
+            ("AI/ML/Data", "Anomaly Localization for Industrial Inspection Intern", "", "Data / AI / ML"),
+            ("other", "Research Fellow", "", "Research"),
+            ("other", "Apprentice", "", "Other"),
+            (None, "General Intern", "", "Other"),
+        ]
+        seen_domains = set()
+        for raw_cat, role, summary, expected in cases:
+            with self.subTest(raw_cat=raw_cat, role=role):
+                actual = fi.classify_domain(raw_cat, role=role, summary=summary)
+                self.assertEqual(actual, expected)
+                self.assertIn(actual, fi.STANDARDIZED_DOMAINS)
+                self.assertTrue(actual.isascii())
+                seen_domains.add(actual)
+
+        # Confirm wide multi-domain coverage (well above 8 distinct domains).
+        self.assertGreaterEqual(len(seen_domains), 16)
+
+    def test_classify_domain_preserves_research_and_ingests_non_tech_sarthzk(self) -> None:
+        self.assertEqual(
+            fi.classify_domain("Biology", role="Research Intern", preserve_research=True),
+            "Research",
+        )
+        payload = json.dumps(
+            [
+                {
+                    "company": "Juspay",
+                    "title": "Legal Intern",
+                    "category": "business",
+                    "status": "open",
+                    "closed_at": None,
+                    "url": "https://boards.greenhouse.io/juspay/jobs/1",
+                },
+                {
+                    "company": "Paytm",
+                    "title": "Talent Acquisition Intern",
+                    "category": "hr",
+                    "status": "open",
+                    "closed_at": None,
+                    "url": "https://boards.greenhouse.io/paytm/jobs/2",
+                },
+                {
+                    "company": "Thales",
+                    "title": "Mechanical Intern",
+                    "category": "core",
+                    "status": "open",
+                    "closed_at": None,
+                    "url": "https://careers.thalesgroup.com/jobs/3",
+                },
+                {
+                    "company": "Eka Care",
+                    "title": "Medical Intern - Health & Technology",
+                    "category": "non_tech",
+                    "status": "open",
+                    "closed_at": None,
+                    "url": "https://jobs.lever.co/ekacare/4",
+                },
+            ]
+        )
+        rows = fi.parse_sarthzk_listings(payload)
+        by_company = {r["company"]: r["domain"] for r in rows}
+        self.assertEqual(
+            by_company,
+            {
+                "Juspay": "Legal",
+                "Paytm": "HR / Recruiting",
+                "Thales": "Mechanical / Core",
+                "Eka Care": "Healthcare / Bio",
+            },
+        )
 
 
 if __name__ == "__main__":
