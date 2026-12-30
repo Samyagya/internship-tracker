@@ -313,6 +313,19 @@ export function DashboardClient() {
     return map;
   }, [internships]);
 
+  const lastUpdatedAt = useMemo(() => {
+    let latestMs = -Infinity;
+    let latestIso: string | null = null;
+    for (const item of internships) {
+      const ms = Date.parse(item.created_at);
+      if (!Number.isNaN(ms) && ms > latestMs) {
+        latestMs = ms;
+        latestIso = item.created_at;
+      }
+    }
+    return latestIso;
+  }, [internships]);
+
   // Dynamic filter options discovered from loaded data
   const openInternships = useMemo(
     () =>
@@ -783,7 +796,7 @@ export function DashboardClient() {
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-8 sm:px-6 lg:px-8">
       {/* Header */}
       <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">
             Internship Tracker
           </h1>
@@ -793,27 +806,54 @@ export function DashboardClient() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2.5">
           {inlineNotice && (
             <span
               role="status"
-              className="text-xs font-medium text-emerald-700 dark:text-emerald-300"
+              className="text-xs font-medium whitespace-nowrap text-emerald-700 dark:text-emerald-300"
             >
               {inlineNotice}
             </span>
           )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={loadData}
-            disabled={loading}
-          >
-            <RefreshCw
-              className={cn("size-3.5", loading && "animate-spin")}
-            />
-            Refresh
-          </Button>
+          {lastUpdatedAt && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    tabIndex={0}
+                    className="cursor-default text-xs whitespace-nowrap text-muted-foreground tabular-nums focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  />
+                }
+              >
+                Last updated {formatRelativeTime(lastUpdatedAt)}
+              </TooltipTrigger>
+              <TooltipContent className="text-xs tabular-nums">
+                Last updated {formatFullDateTime(lastUpdatedAt)}
+              </TooltipContent>
+            </Tooltip>
+          )}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={loadData}
+                  disabled={loading}
+                />
+              }
+            >
+              <RefreshCw
+                className={cn("size-3.5", loading && "animate-spin")}
+              />
+              Refresh
+            </TooltipTrigger>
+            <TooltipContent className="text-xs">
+              Reloads the latest data from Supabase (scraping runs
+              automatically every 12h via GitHub Actions).
+            </TooltipContent>
+          </Tooltip>
         </div>
       </header>
 
