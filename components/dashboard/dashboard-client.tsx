@@ -47,6 +47,7 @@ import {
   formatRelativeTime,
   formatShortDate,
   formatTrackedDate,
+  formatTrackedDateCompact,
   getCityBuckets,
   getCompanyHostname,
   getMonthSortOrder,
@@ -86,6 +87,22 @@ const STIPEND_ITEMS = [
 ];
 
 const OPEN_PAGE_SIZE = 50;
+
+function getEffectivePostedMs(item: Internship): number {
+  const postedMs = item.posted_at ? Date.parse(item.posted_at) : Number.NaN;
+  if (!Number.isNaN(postedMs)) return postedMs;
+  const createdMs = Date.parse(item.created_at);
+  return Number.isNaN(createdMs) ? 0 : createdMs;
+}
+
+function compareInternshipsNewestFirst(a: Internship, b: Internship): number {
+  const effectiveDiff = getEffectivePostedMs(b) - getEffectivePostedMs(a);
+  if (effectiveDiff !== 0) return effectiveDiff;
+  const createdDiff =
+    (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
+  if (createdDiff !== 0) return createdDiff;
+  return b.id.localeCompare(a.id);
+}
 
 function getPaginationItems(
   currentPage: number,
@@ -191,7 +208,9 @@ export function DashboardClient() {
         const { data, error: batchError } = await supabase
           .from("internships")
           .select("*")
+          .order("effective_posted_at", { ascending: false })
           .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
           .range(from, from + BATCH_SIZE - 1);
 
         if (batchError) throw batchError;
@@ -329,10 +348,12 @@ export function DashboardClient() {
   // Dynamic filter options discovered from loaded data
   const openInternships = useMemo(
     () =>
-      internships.filter(
-        (item) =>
-          item.status === "open" && !dismissedUrls.has(item.apply_url.trim())
-      ),
+      internships
+        .filter(
+          (item) =>
+            item.status === "open" && !dismissedUrls.has(item.apply_url.trim())
+        )
+        .sort(compareInternshipsNewestFirst),
     [internships, dismissedUrls]
   );
 
@@ -1028,12 +1049,22 @@ export function DashboardClient() {
             <Table className="lg:table-fixed">
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="w-[27%] pl-4">Company & Role</TableHead>
-                  <TableHead className="w-[15%]">Location</TableHead>
-                  <TableHead className="w-[13%]">Domain</TableHead>
-                  <TableHead className="w-[12%]">Stipend</TableHead>
-                  <TableHead className="w-[13%]">Verification</TableHead>
-                  <TableHead className="w-[20%] pr-4 text-right">
+                  <TableHead className="w-[24%] pl-4">Company & Role</TableHead>
+                  <TableHead className="w-[13%]">Location</TableHead>
+                  <TableHead className="w-[12%]">Domain</TableHead>
+                  <TableHead className="w-[10%]">Stipend</TableHead>
+                  <TableHead
+                    className="w-[11%]"
+                    aria-sort="descending"
+                    title="Sorted newest first by posting date (falls back to added date)"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <span>Posted</span>
+                      <ArrowDown className="size-3.5 text-muted-foreground" />
+                    </span>
+                  </TableHead>
+                  <TableHead className="w-[12%]">Verification</TableHead>
+                  <TableHead className="w-[18%] pr-4 text-right">
                     Tracker
                   </TableHead>
                 </TableRow>
@@ -1053,7 +1084,11 @@ export function DashboardClient() {
                         <Skeleton className="h-5 w-16 rounded-full" />
                       </TableCell>
                       <TableCell>
-                        <Skeleton className="h-4 w-24" />
+                        <Skeleton className="h-4 w-20" />
+                      </TableCell>
+                      <TableCell>
+                        <Skeleton className="mb-1 h-3.5 w-14" />
+                        <Skeleton className="h-3 w-10" />
                       </TableCell>
                       <TableCell>
                         <Skeleton className="h-5 w-20 rounded-full" />
@@ -1065,7 +1100,7 @@ export function DashboardClient() {
                   ))
                 ) : filteredOpenInternships.length === 0 ? (
                   <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={6} className="py-12 text-center">
+                    <TableCell colSpan={7} className="py-12 text-center">
                       <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
                         <p className="text-sm font-medium text-foreground">
                           {hasActiveFilters
@@ -1142,6 +1177,55 @@ export function DashboardClient() {
                               Not listed
                             </span>
                           )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap tabular-nums">
+                          {(() => {
+                            const hasPostedAt = Boolean(
+                              internship.posted_at &&
+                                !Number.isNaN(Date.parse(internship.posted_at))
+                            );
+                            const displayIso = hasPostedAt
+                              ? (internship.posted_at as string)
+                              : internship.created_at;
+                            return (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <div className="inline-flex flex-col leading-tight">
+                                      <span className="text-xs font-medium text-foreground/90">
+                                        {formatTrackedDateCompact(displayIso)}
+                                      </span>
+                                      <span className="text-[11px] text-muted-foreground">
+                                        {hasPostedAt ? "Posted" : "Added"}
+                                      </span>
+                                    </div>
+                                  }
+                                />
+                                <TooltipContent className="text-xs tabular-nums">
+                                  {hasPostedAt ? (
+                                    <div className="space-y-0.5">
+                                      <div>
+                                        Posted {formatFullDateTime(displayIso)}
+                                      </div>
+                                      <div className="opacity-80">
+                                        Added{" "}
+                                        {formatFullDateTime(
+                                          internship.created_at
+                                        )}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div>
+                                      Added{" "}
+                                      {formatFullDateTime(
+                                        internship.created_at
+                                      )}
+                                    </div>
+                                  )}
+                                </TooltipContent>
+                              </Tooltip>
+                            );
+                          })()}
                         </TableCell>
                         <TableCell>
                           <VerificationBadge

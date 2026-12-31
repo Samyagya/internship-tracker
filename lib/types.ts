@@ -20,6 +20,8 @@ export interface Internship {
   source_repo: string;
   verification_status: VerificationStatus;
   status: InternshipStatus;
+  posted_at: string | null;
+  effective_posted_at?: string;
   created_at: string;
 }
 

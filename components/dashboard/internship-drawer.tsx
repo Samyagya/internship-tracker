@@ -325,7 +325,9 @@ function InternshipDrawerBody({
                   </a>
                 </div>
                 <p className="text-xs text-muted-foreground tabular-nums">
-                  Indexed on {formatShortDate(internship.created_at)}
+                  {internship.posted_at
+                    ? `Posted ${formatShortDate(internship.posted_at)} · Added ${formatShortDate(internship.created_at)}`
+                    : `Added ${formatShortDate(internship.created_at)}`}
                 </p>
               </section>
 

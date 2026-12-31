@@ -649,6 +649,7 @@ def _build_listing(
     jd_summary: str | None,
     apply_url: str,
     source_repo: str,
+    posted_at: str | None = None,
 ) -> dict[str, Any]:
     return {
         "company": company or "Unknown",
@@ -659,6 +660,7 @@ def _build_listing(
         "jd_summary": jd_summary,
         "apply_url": apply_url.strip(),
         "source_repo": source_repo,
+        "posted_at": posted_at,
         "status": "open",
     }
 
@@ -788,19 +790,22 @@ def parse_simplify_listings(
             role=role,
             summary=jd_summary or "",
         )
+        posted_at = normalize_posted_at(item.get("date_posted")) or normalize_posted_at(
+            item.get("date_updated")
+        )
 
         results.append(
-            {
-                "company": company,
-                "role": role,
-                "domain": domain,
-                "location": location,
-                "stipend": None,
-                "jd_summary": jd_summary,
-                "apply_url": item["url"].strip(),
-                "source_repo": source_repo,
-                "status": "open",
-            }
+            _build_listing(
+                company=company,
+                role=role,
+                domain=domain,
+                location=location,
+                stipend=None,
+                jd_summary=jd_summary,
+                apply_url=item["url"].strip(),
+                source_repo=source_repo,
+                posted_at=posted_at,
+            )
         )
     return results
 
@@ -1003,6 +1008,9 @@ def parse_sarthzk_listings(
             role=role,
             summary=jd_summary or "",
         )
+        posted_at = normalize_posted_at(item.get("date_posted")) or normalize_posted_at(
+            item.get("first_seen")
+        )
 
         results.append(
             _build_listing(
@@ -1014,6 +1022,7 @@ def parse_sarthzk_listings(
                 jd_summary=jd_summary,
                 apply_url=item["url"],
                 source_repo=source_repo,
+                posted_at=posted_at,
             )
         )
     return results
@@ -1084,6 +1093,9 @@ def parse_internscan_listings(
             role=role,
             summary=jd_summary or "",
         )
+        posted_at = normalize_posted_at(item.get("posted")) or normalize_posted_at(
+            item.get("first_seen")
+        )
 
         results.append(
             _build_listing(
@@ -1095,6 +1107,7 @@ def parse_internscan_listings(
                 jd_summary=jd_summary,
                 apply_url=item["url"],
                 source_repo=source_repo,
+                posted_at=posted_at,
             )
         )
     return results
@@ -1149,6 +1162,9 @@ def parse_searchtern_listings(
             role=role,
             summary=f"{item.get('career_family') or ''} {desc}".strip(),
         )
+        posted_at = normalize_posted_at(item.get("source_posted_at")) or normalize_posted_at(
+            item.get("date")
+        )
 
         results.append(
             _build_listing(
@@ -1160,6 +1176,7 @@ def parse_searchtern_listings(
                 jd_summary=desc or None,
                 apply_url=item["link"],
                 source_repo=source_repo,
+                posted_at=posted_at,
             )
         )
     return results
@@ -1230,6 +1247,7 @@ def parse_faang_markdown(
             summary_parts.append(f"Posted: {posted}")
         jd_summary = " | ".join(summary_parts) if summary_parts else None
         domain = classify_domain(raw_domain, role=role, summary=jd_summary or "")
+        posted_at = normalize_posted_at(posted) or normalize_posted_at(first_seen)
 
         row = _build_listing(
             company=current_company,
@@ -1240,6 +1258,7 @@ def parse_faang_markdown(
             jd_summary=jd_summary,
             apply_url=url,
             source_repo=source_repo,
+            posted_at=posted_at,
         )
         parsed_rows.append(((posted, first_seen), row))
 
@@ -1436,6 +1455,9 @@ def parse_greenhouse_board(
             role=title,
             summary=jd_summary or "",
         )
+        posted_at = normalize_posted_at(job.get("first_published")) or normalize_posted_at(
+            job.get("updated_at")
+        )
         results.append(
             _build_listing(
                 company=company,
@@ -1446,6 +1468,7 @@ def parse_greenhouse_board(
                 jd_summary=jd_summary,
                 apply_url=apply_url,
                 source_repo=source_repo,
+                posted_at=posted_at,
             )
         )
     return results
@@ -1516,6 +1539,7 @@ def parse_lever_board(
             role=title,
             summary=f"{dept} {team} {desc}".strip(),
         )
+        posted_at = normalize_posted_at(job.get("createdAt"))
         results.append(
             _build_listing(
                 company=company,
@@ -1526,6 +1550,7 @@ def parse_lever_board(
                 jd_summary=jd_summary,
                 apply_url=apply_url,
                 source_repo=source_repo,
+                posted_at=posted_at,
             )
         )
     return results
@@ -1596,6 +1621,7 @@ def parse_ashby_board(
             role=title,
             summary=f"{dept} {team}".strip(),
         )
+        posted_at = normalize_posted_at(job.get("publishedAt"))
         results.append(
             _build_listing(
                 company=company,
@@ -1606,6 +1632,7 @@ def parse_ashby_board(
                 jd_summary=jd_summary,
                 apply_url=apply_url,
                 source_repo=source_repo,
+                posted_at=posted_at,
             )
         )
     return results
@@ -1794,15 +1821,19 @@ def verify_listings(
 
 
 def deduplicate_listings(listings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop duplicate apply_url rows (keeping the first) for safe batch upsert."""
-    seen: set[str] = set()
+    """Drop duplicate apply_url rows (keeping the first, filling missing posted_at)."""
+    by_url: dict[str, dict[str, Any]] = {}
     unique: list[dict[str, Any]] = []
     for item in listings:
         key = item["apply_url"].strip()
-        if key in seen:
+        existing = by_url.get(key)
+        if existing is not None:
+            if not existing.get("posted_at") and item.get("posted_at"):
+                existing["posted_at"] = item["posted_at"]
             continue
-        seen.add(key)
-        unique.append(item)
+        copy = dict(item)
+        by_url[key] = copy
+        unique.append(copy)
     return unique
 
 
@@ -1821,6 +1852,52 @@ def _parse_iso_timestamp(raw: Any) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+def normalize_posted_at(raw: Any) -> str | None:
+    """Normalize a source posting date (epoch s/ms or ISO string) to UTC ISO-8601."""
+    if raw is None or isinstance(raw, bool):
+        return None
+
+    dt: datetime | None = None
+    if isinstance(raw, (int, float)):
+        ts = float(raw)
+        if ts <= 0:
+            return None
+        # Lever emits epoch milliseconds; SimplifyJobs emits epoch seconds.
+        if ts >= 1e11:
+            ts /= 1000.0
+        try:
+            dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+    elif isinstance(raw, str):
+        text = clean_text(raw)
+        if not text or text.lower() in ("-", "—", "n/a", "none", "null", "unknown"):
+            return None
+        if re.fullmatch(r"\d+(?:\.\d+)?", text):
+            try:
+                return normalize_posted_at(float(text))
+            except ValueError:
+                return None
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            try:
+                dt = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            except ValueError:
+                return None
+        else:
+            dt = _parse_iso_timestamp(text)
+    else:
+        return None
+
+    if dt is None:
+        return None
+
+    max_allowed = datetime.now(timezone.utc) + timedelta(days=7)
+    if dt.year < 2000 or dt > max_allowed:
+        return None
+
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def fetch_verification_cache(

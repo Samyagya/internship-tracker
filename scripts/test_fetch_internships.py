@@ -89,6 +89,93 @@ class FetchInternshipsTests(unittest.TestCase):
         self.assertEqual(rows[1]["location"], "Remote")
         self.assertEqual(rows[1]["domain"], "Engineering / SWE")
         self.assertIsNone(rows[1]["stipend"])
+        self.assertIsNone(rows[0]["posted_at"])
+
+    def test_normalize_posted_at_and_source_dates(self) -> None:
+        self.assertEqual(
+            fi.normalize_posted_at(1767052800),
+            "2025-12-30T00:00:00Z",
+        )
+        self.assertEqual(
+            fi.normalize_posted_at(1767052800000),
+            "2025-12-30T00:00:00Z",
+        )
+        self.assertEqual(
+            fi.normalize_posted_at("2026-12-20"),
+            "2026-12-20T00:00:00Z",
+        )
+        self.assertEqual(
+            fi.normalize_posted_at("2026-12-30T14:39:16-05:00"),
+            "2026-12-30T19:39:16Z",
+        )
+        self.assertIsNone(fi.normalize_posted_at(None))
+        self.assertIsNone(fi.normalize_posted_at("—"))
+        self.assertIsNone(fi.normalize_posted_at(100))
+        self.assertIsNone(fi.normalize_posted_at("not-a-date"))
+
+        # Greenhouse prefers first_published over updated_at
+        gh = fi.parse_greenhouse_board(
+            json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "title": "Software Engineer Intern",
+                            "absolute_url": "https://boards.greenhouse.io/acme/jobs/9",
+                            "location": {"name": "Bengaluru"},
+                            "first_published": "2026-09-18T13:27:51-04:00",
+                            "updated_at": "2026-12-28T10:00:00Z",
+                        }
+                    ]
+                }
+            ),
+            company="Acme",
+            slug="acme",
+        )
+        self.assertEqual(gh[0]["posted_at"], "2026-09-18T17:27:51Z")
+
+        # Lever uses createdAt epoch ms
+        lv = fi.parse_lever_board(
+            json.dumps(
+                [
+                    {
+                        "text": "Data Science Intern",
+                        "hostedUrl": "https://jobs.lever.co/acme/9",
+                        "categories": {"location": "Pune"},
+                        "createdAt": 1767052800000,
+                    }
+                ]
+            ),
+            company="Acme",
+            slug="acme",
+        )
+        self.assertEqual(lv[0]["posted_at"], "2025-12-30T00:00:00Z")
+
+        # SimplifyJobs uses date_posted epoch s
+        simp = fi.parse_simplify_listings(
+            json.dumps(
+                [
+                    {
+                        "company_name": "SimpCo",
+                        "title": "SWE Intern",
+                        "active": True,
+                        "is_visible": True,
+                        "date_posted": 1767052800,
+                        "url": "https://boards.greenhouse.io/simp/jobs/1",
+                    }
+                ]
+            )
+        )
+        self.assertEqual(simp[0]["posted_at"], "2025-12-30T00:00:00Z")
+
+        # Deduplicate preserves non-null posted_at from duplicate row
+        deduped = fi.deduplicate_listings(
+            [
+                {"apply_url": "https://a.com/1", "company": "First", "posted_at": None},
+                {"apply_url": "https://a.com/1", "company": "Second", "posted_at": "2026-12-20T00:00:00Z"},
+            ]
+        )
+        self.assertEqual(deduped[0]["company"], "First")
+        self.assertEqual(deduped[0]["posted_at"], "2026-12-20T00:00:00Z")
 
     def test_parse_vikash_markdown_corporate_and_research(self) -> None:
         md = """
@@ -211,6 +298,8 @@ class FetchInternshipsTests(unittest.TestCase):
         )
         rows = fi.parse_sarthzk_listings(payload)
         self.assertEqual([r["company"] for r in rows], ["Enterpret", "EarlyCo"])
+        self.assertEqual(rows[0]["posted_at"], "2026-12-22T00:00:00Z")
+        self.assertEqual(rows[1]["posted_at"], "2026-12-10T00:00:00Z")
         self.assertEqual(rows[0]["domain"], "Data / AI / ML")
         self.assertEqual(rows[0]["location"], "Bengaluru")
         self.assertEqual(rows[0]["stipend"], "Competitive internship stipend.")
@@ -258,6 +347,8 @@ class FetchInternshipsTests(unittest.TestCase):
         )
         rows = fi.parse_internscan_listings(active_payload, limit=10)
         self.assertEqual([r["company"] for r in rows], ["Microsoft", "CloudSEK"])
+        self.assertEqual(rows[0]["posted_at"], "2026-12-24T00:00:00Z")
+        self.assertEqual(rows[1]["posted_at"], "2026-12-21T00:00:00Z")
         self.assertEqual(rows[0]["location"], "Cambridge / Oxford")
         self.assertEqual(rows[0]["domain"], "Data / AI / ML")
         self.assertEqual(rows[1]["domain"], "Security")
@@ -340,6 +431,7 @@ class FetchInternshipsTests(unittest.TestCase):
         self.assertEqual(rows[0]["domain"], "Engineering / SWE")
         self.assertTrue(rows[0]["jd_summary"].endswith("..."))
         self.assertLessEqual(len(rows[0]["jd_summary"]), 280)
+        self.assertEqual(rows[0]["posted_at"], "2026-12-22T10:00:00Z")
         self.assertEqual(rows[0]["source_repo"], fi.SEARCHTERN_REPO)
 
     def test_parse_faang_markdown_parses_company_sections_and_sorts(self) -> None:
@@ -378,7 +470,9 @@ class FetchInternshipsTests(unittest.TestCase):
         self.assertEqual(rows[0]["domain"], "Data / AI / ML")
         self.assertEqual(rows[0]["location"], "San Francisco, CA")
         self.assertEqual(rows[0]["jd_summary"], "Degree: PhD | Posted: 2026-12-21")
+        self.assertEqual(rows[0]["posted_at"], "2026-12-21T00:00:00Z")
         self.assertEqual(rows[1]["jd_summary"], "Posted: 2026-11-13")
+        self.assertEqual(rows[1]["posted_at"], "2026-11-13T00:00:00Z")
         self.assertEqual(rows[0]["source_repo"], fi.FAANG_REPO)
 
     def test_parse_args_defaults_uncapped_and_supports_custom_limits(self) -> None:
@@ -1008,6 +1102,7 @@ class FetchInternshipsTests(unittest.TestCase):
         self.assertEqual(rows[0]["location"], "Bengaluru +2 more")
         self.assertEqual(rows[0]["domain"], "Data / AI / ML")
         self.assertEqual(rows[0]["source_repo"], "https://jobs.ashbyhq.com/sarvam")
+        self.assertEqual(rows[0]["posted_at"], "2026-12-20T08:00:00Z")
         self.assertIn("Published: 2026-12-20", rows[0]["jd_summary"])
 
     def test_ats_fetchers_handle_404_and_errors_gracefully(self) -> None:
