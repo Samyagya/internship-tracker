@@ -40,7 +40,10 @@
     { "name": "Chainguard", "slug": "chainguard", "city": "Remote" },
     { "name": "Stripe", "slug": "stripe", "city": "Bengaluru" },
     { "name": "Databricks", "slug": "databricks", "city": "Bengaluru" },
-    { "name": "Rubrik", "slug": "rubrik", "city": "Bengaluru" }
+    { "name": "Rubrik", "slug": "rubrik", "city": "Bengaluru" },
+    { "name": "Slice", "slug": "slice", "city": "Bengaluru" },
+    { "name": "Anthropic", "slug": "anthropic", "city": "Remote" },
+    { "name": "Scale AI", "slug": "scaleai", "city": "Remote" }
   ],
   "lever": [
     { "name": "Paytm", "slug": "paytm", "city": "Noida" },
@@ -54,7 +57,10 @@
     { "name": "Outreach", "slug": "outreach", "city": "Hyderabad" },
     { "name": "Cprime", "slug": "cprime", "city": "Hyderabad" },
     { "name": "Metabase", "slug": "metabase", "city": "Remote" },
-    { "name": "Toptal", "slug": "toptal", "city": "Remote" }
+    { "name": "Toptal", "slug": "toptal", "city": "Remote" },
+    { "name": "Drivetrain", "slug": "drivetrain", "city": "Bengaluru" },
+    { "name": "Zeta", "slug": "zeta", "city": "Bengaluru" },
+    { "name": "Pocket FM", "slug": "pocketfm", "city": "Bengaluru" }
   ],
   "ashby": [
     { "name": "Sarvam AI", "slug": "sarvam", "city": "Bengaluru" },
@@ -85,6 +91,21 @@
     { "name": "Perplexity", "slug": "perplexity", "city": "Remote" },
     { "name": "Modal", "slug": "modal", "city": "Remote" },
     { "name": "Mercor", "slug": "mercor", "city": "Remote" },
-    { "name": "Sierra", "slug": "sierra", "city": "Remote" }
+    { "name": "Sierra", "slug": "sierra", "city": "Remote" },
+    { "name": "Composio", "slug": "composio", "city": "Bengaluru" },
+    { "name": "Bolna", "slug": "bolna", "city": "Bengaluru" },
+    { "name": "SpotDraft", "slug": "spotdraft", "city": "Bengaluru" },
+    { "name": "Even", "slug": "even", "city": "Bengaluru" },
+    { "name": "LangChain", "slug": "langchain", "city": "Remote" },
+    { "name": "ElevenLabs", "slug": "elevenlabs", "city": "Remote" },
+    { "name": "Sentry", "slug": "sentry", "city": "Remote" },
+    { "name": "Linear", "slug": "linear", "city": "Remote" },
+    { "name": "Replit", "slug": "replit", "city": "Remote" },
+    { "name": "Resend", "slug": "resend", "city": "Remote" },
+    { "name": "Firecrawl", "slug": "firecrawl", "city": "Remote" },
+    { "name": "LlamaIndex", "slug": "llamaindex", "city": "Remote" },
+    { "name": "Inngest", "slug": "inngest", "city": "Remote" },
+    { "name": "Neon", "slug": "neon", "city": "Remote" },
+    { "name": "Clerk", "slug": "clerk", "city": "Remote" }
   ]
 }

@@ -525,7 +525,7 @@ class FetchInternshipsTests(unittest.TestCase):
                 side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows],
             ),
         ):
-            rc = fi.main(["--dry-run", "--skip-ats"])
+            rc = fi.main(["--dry-run", "--skip-ats", "--skip-startups"])
         self.assertEqual(rc, 0)
 
     def test_upsert_to_supabase_normalizes_url_and_key(self) -> None:
@@ -578,7 +578,7 @@ class FetchInternshipsTests(unittest.TestCase):
             patch.object(fi, "_fetch_source", return_value=[]),
             patch.object(fi, "upsert_to_supabase", return_value=0) as mock_upsert,
         ):
-            rc = fi.main(["--skip-ats"])
+            rc = fi.main(["--skip-ats", "--skip-startups"])
 
         self.assertEqual(rc, 0)
         mock_upsert.assert_called_once_with([], "https://proj.supabase.co", "svc-key")
@@ -687,7 +687,7 @@ class FetchInternshipsTests(unittest.TestCase):
             patch.object(fi, "fetch_verification_cache") as mock_cache,
             patch.object(fi, "verify_listings", side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows]) as mock_verify,
         ):
-            rc = fi.main(["--dry-run", "--no-cache", "--skip-ats"])
+            rc = fi.main(["--dry-run", "--no-cache", "--skip-ats", "--skip-startups"])
 
         self.assertEqual(rc, 0)
         mock_cache.assert_not_called()
@@ -710,7 +710,7 @@ class FetchInternshipsTests(unittest.TestCase):
             patch.object(fi, "fetch_verification_cache", return_value=cache),
             patch.object(fi, "verify_listings", side_effect=lambda rows, **_: [{**r, "verification_status": "not_verified"} for r in rows]) as mock_verify,
         ):
-            rc = fi.main(["--dry-run", "--verify-ttl-hours", "48", "--skip-ats"])
+            rc = fi.main(["--dry-run", "--verify-ttl-hours", "48", "--skip-ats", "--skip-startups"])
 
         self.assertEqual(rc, 0)
         checked_arg = mock_verify.call_args.args[0]
@@ -824,7 +824,7 @@ class FetchInternshipsTests(unittest.TestCase):
             ) as mock_verify,
             patch.object(fi, "upsert_to_supabase", return_value=1) as mock_upsert,
         ):
-            rc = fi.main(["--skip-ats"])
+            rc = fi.main(["--skip-ats", "--skip-startups"])
 
         self.assertEqual(rc, 0)
         checked_arg = mock_verify.call_args.args[0]
@@ -1268,11 +1268,254 @@ class FetchInternshipsTests(unittest.TestCase):
                 side_effect=lambda rows, **_: [{**r, "verification_status": "verified"} for r in rows],
             ) as mock_verify,
         ):
-            rc = fi.main(["--dry-run"])
+            rc = fi.main(["--dry-run", "--skip-startups"])
 
         self.assertEqual(rc, 0)
         checked = mock_verify.call_args.args[0]
         self.assertEqual([r["company"] for r in checked], ["NewCo"])
+
+    def test_source_type_tagging_and_dedup_upgrade(self) -> None:
+        simp = fi.parse_simplify_listings(
+            json.dumps(
+                [
+                    {
+                        "company_name": "BigCo",
+                        "title": "SWE Intern",
+                        "active": True,
+                        "is_visible": True,
+                        "url": "https://boards.greenhouse.io/bigco/jobs/1",
+                    }
+                ]
+            )
+        )
+        self.assertEqual(simp[0]["source_type"], "general")
+
+        gh = fi.parse_greenhouse_board(
+            json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "title": "SWE Intern",
+                            "absolute_url": "https://boards.greenhouse.io/bigco/jobs/1",
+                            "location": {"name": "Bangalore, KA"},
+                        }
+                    ]
+                }
+            ),
+            company="BigCo",
+            slug="bigco",
+        )
+        self.assertEqual(gh[0]["source_type"], "startup")
+
+        deduped = fi.deduplicate_listings(simp + gh)
+        self.assertEqual(len(deduped), 1)
+        self.assertEqual(deduped[0]["source_type"], "startup")
+
+        lv = fi.parse_lever_board(
+            json.dumps(
+                [
+                    {
+                        "text": "ML Intern",
+                        "hostedUrl": "https://jobs.lever.co/foo/1",
+                        "categories": {"location": "Pune"},
+                    }
+                ]
+            ),
+            company="Foo",
+            slug="foo",
+        )
+        ab = fi.parse_ashby_board(
+            json.dumps(
+                {
+                    "jobs": [
+                        {
+                            "title": "Backend Intern",
+                            "isListed": True,
+                            "jobUrl": "https://jobs.ashbyhq.com/bar/1",
+                            "location": "Remote",
+                        }
+                    ]
+                }
+            ),
+            company="Bar",
+            slug="bar",
+        )
+        self.assertEqual(lv[0]["source_type"], "startup")
+        self.assertEqual(ab[0]["source_type"], "startup")
+
+    def test_parse_accel_jobs(self) -> None:
+        payload = json.dumps(
+            {
+                "results": {
+                    "count": 2,
+                    "jobs": [
+                        {
+                            "title": "Senior Backend Engineer",
+                            "seniority": "senior",
+                            "url": "https://example.com/senior",
+                            "organization": {"name": "FulltimeCo", "stage": "series_b"},
+                            "locations": ["Bengaluru, Karnataka, India"],
+                        },
+                        {
+                            "title": "ML Intern",
+                            "seniority": "internship",
+                            "url": "https://scimplify.keka.com/careers/jobdetails/102110",
+                            "organization": {"name": "Scimplify", "stage": "series_a"},
+                            "locations": ["Bangalore, Karnataka, India"],
+                            "created_at": 1767052800,
+                            "compensation_public": True,
+                            "compensation_amount_min_cents": 3000000,
+                            "compensation_amount_max_cents": 5000000,
+                            "compensation_currency": "INR",
+                            "compensation_period": "month",
+                            "skills": ["Python", "PyTorch"],
+                        },
+                    ],
+                }
+            }
+        )
+        rows = fi.parse_accel_jobs(payload)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["company"], "Scimplify")
+        self.assertEqual(row["location"], "Bengaluru")
+        self.assertEqual(row["domain"], "Data / AI / ML")
+        self.assertEqual(row["source_repo"], fi.ACCEL_SOURCE_REPO)
+        self.assertEqual(row["source_type"], "startup")
+        self.assertEqual(row["stipend"], "INR 30000-50000/month")
+        self.assertEqual(row["posted_at"], "2025-12-30T00:00:00Z")
+        self.assertIn("Stage: Series A", row["jd_summary"])
+
+    def test_parse_hasjob_feed(self) -> None:
+        atom_xml = """<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>Staff Backend Engineer</title>
+    <id>https://hasjob.co/bigco/abc</id>
+    <published>2026-12-30T10:00:00+00:00</published>
+    <location>Bengaluru</location>
+    <content type="html">&lt;p&gt;&lt;strong&gt;&lt;a href="https://bigco.example"&gt;BigCo&lt;/a&gt;&lt;/strong&gt;&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <title>Frontend Developer Intern</title>
+    <id>https://hasjob.co/acme.in/xyz</id>
+    <published>2026-12-31T12:00:00+00:00</published>
+    <location>Bangalore, India</location>
+    <content type="html">&lt;p&gt;&lt;strong&gt;&lt;a href="https://acme.in"&gt;Acme India&lt;/a&gt;&lt;/strong&gt;&lt;br/&gt;Build React UI&lt;/p&gt;</content>
+  </entry>
+</feed>"""
+        rows = fi.parse_hasjob_feed(atom_xml)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["company"], "Acme India")
+        self.assertEqual(row["role"], "Frontend Developer Intern")
+        self.assertEqual(row["location"], "Bengaluru")
+        self.assertEqual(row["domain"], "Engineering / SWE")
+        self.assertEqual(row["source_repo"], fi.HASJOB_SOURCE_REPO)
+        self.assertEqual(row["source_type"], "startup")
+        self.assertEqual(row["posted_at"], "2026-12-31T12:00:00Z")
+
+    def test_parse_waas_page(self) -> None:
+        import html as _html
+
+        page_data = {
+            "component": "jobs/public/pages/JobsV2Page",
+            "props": {
+                "jobs": [
+                    {
+                        "id": 1,
+                        "title": "Founding Engineer",
+                        "jobType": "Full-time",
+                        "location": "San Francisco, CA",
+                        "companyName": "FullTimeYC",
+                        "applyUrl": "https://www.workatastartup.com/jobs/1",
+                    },
+                    {
+                        "id": 2,
+                        "title": "AI Engineering Intern",
+                        "jobType": "Intern",
+                        "location": "Remote",
+                        "roleType": "Machine Learning",
+                        "salary": "$4,000/mo",
+                        "companyName": "TinyAI",
+                        "companyBatch": "W26",
+                        "companyOneLiner": "Developer tools for agents",
+                        "companyLastActiveAt": "2026-12-29T08:00:00Z",
+                        "applyUrl": "https://account.ycombinator.com/authenticate?continue=waas",
+                    },
+                ]
+            },
+        }
+        html_doc = f'<div id="app" data-page="{_html.escape(json.dumps(page_data), quote=True)}"></div>'
+        rows = fi.parse_waas_page(html_doc)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["company"], "TinyAI")
+        self.assertEqual(row["location"], "Remote")
+        self.assertEqual(row["domain"], "Data / AI / ML")
+        self.assertEqual(row["stipend"], "$4,000/mo")
+        self.assertEqual(row["apply_url"], "https://www.workatastartup.com/jobs/2")
+        self.assertEqual(row["source_repo"], fi.WAAS_SOURCE_REPO)
+        self.assertEqual(row["source_type"], "startup")
+        self.assertIn("Batch: W26", row["jd_summary"])
+
+    def test_hn_who_is_hiring_parsers(self) -> None:
+        search_json = json.dumps(
+            {
+                "hits": [
+                    {"objectID": "100", "title": "Ask HN: Who wants to be hired? (December 2026)"},
+                    {"objectID": "200", "title": "Ask HN: Who is hiring? (December 2026)"},
+                ]
+            }
+        )
+        self.assertEqual(fi.find_latest_hn_hiring_thread_id(search_json), "200")
+
+        item_json = json.dumps(
+            {
+                "id": 200,
+                "children": [
+                    {
+                        "id": 201,
+                        "created_at": "2026-12-01T17:00:00Z",
+                        "text": "USCorp | Senior SWE | NYC ONSITE | Full-time only",
+                    },
+                    {
+                        "id": 202,
+                        "created_at": "2026-12-02T10:00:00Z",
+                        "text": "SFOnly | SWE Intern | San Francisco ONSITE",
+                    },
+                    {
+                        "id": 203,
+                        "created_at": "2026-12-03T12:00:00Z",
+                        "text": (
+                            "ZetaLab | Software Engineer Intern | Bengaluru, India / Remote"
+                            "<p>Apply at <a href=\"https:&#x2F;&#x2F;zetalab.dev&#x2F;careers&#x2F;intern\">link</a> "
+                            "or <a href=\"https:&#x2F;&#x2F;linkedin.com&#x2F;jobs&#x2F;1\">li</a>"
+                        ),
+                    },
+                ],
+            }
+        )
+        rows = fi.parse_hn_hiring_comments(item_json)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["company"], "ZetaLab")
+        self.assertEqual(row["role"], "Software Engineer Intern")
+        self.assertEqual(row["location"], "Bengaluru, Remote")
+        self.assertEqual(row["domain"], "Engineering / SWE")
+        self.assertEqual(row["apply_url"], "https://zetalab.dev/careers/intern")
+        self.assertEqual(row["source_repo"], fi.HN_SOURCE_REPO)
+        self.assertEqual(row["source_type"], "startup")
+        self.assertEqual(row["posted_at"], "2026-12-03T12:00:00Z")
+
+    def test_parse_args_startup_flags(self) -> None:
+        defaults = fi.parse_args([])
+        self.assertEqual(defaults.limit_startups, 0)
+        self.assertFalse(defaults.skip_startups)
+
+        custom = fi.parse_args(["--limit-startups", "5", "--skip-startups"])
+        self.assertEqual(custom.limit_startups, 5)
+        self.assertTrue(custom.skip_startups)
 
 
 if __name__ == "__main__":

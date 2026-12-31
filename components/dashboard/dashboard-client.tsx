@@ -12,6 +12,7 @@ import {
   Mail,
   MoreHorizontal,
   RefreshCw,
+  Rocket,
   Search,
   SlidersHorizontal,
   X,
@@ -164,6 +165,7 @@ export function DashboardClient() {
   const [verificationFilter, setVerificationFilter] =
     useState<VerificationFilter>("all");
   const [stipendFilter, setStipendFilter] = useState<StipendFilter>("all");
+  const [startupsOnly, setStartupsOnly] = useState(false);
   const [stageFilter, setStageFilter] = useState<StageFilter>("all");
   const [addedSortOrder, setAddedSortOrder] =
     useState<AddedSortOrder>("newest");
@@ -357,6 +359,11 @@ export function DashboardClient() {
     [internships, dismissedUrls]
   );
 
+  const startupOpenCount = useMemo(
+    () => openInternships.filter((item) => item.source_type === "startup").length,
+    [openInternships]
+  );
+
   const cityOptions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of openInternships) {
@@ -404,6 +411,9 @@ export function DashboardClient() {
       selectedDomains.map((d) => d.trim().toLowerCase())
     );
     return openInternships.filter((item) => {
+      if (startupsOnly && item.source_type !== "startup") {
+        return false;
+      }
       if (selectedCityKeys.size > 0) {
         const buckets = getCityBuckets(item.location);
         if (!buckets.some((city) => selectedCityKeys.has(city.toLowerCase()))) {
@@ -444,6 +454,7 @@ export function DashboardClient() {
     });
   }, [
     openInternships,
+    startupsOnly,
     selectedCities,
     selectedDomains,
     verificationFilter,
@@ -453,6 +464,7 @@ export function DashboardClient() {
 
   const hasActiveFilters =
     searchQuery.trim() !== "" ||
+    startupsOnly ||
     selectedCities.length > 0 ||
     selectedDomains.length > 0 ||
     verificationFilter !== "all" ||
@@ -499,6 +511,7 @@ export function DashboardClient() {
 
   function clearFilters() {
     setSearchQuery("");
+    setStartupsOnly(false);
     setSelectedCities([]);
     setSelectedDomains([]);
     setVerificationFilter("all");
@@ -872,7 +885,7 @@ export function DashboardClient() {
             </TooltipTrigger>
             <TooltipContent className="text-xs">
               Reloads the latest data from Supabase (scraping runs
-              automatically every 12h via GitHub Actions).
+              automatically daily at 6:00 AM IST via GitHub Actions).
             </TooltipContent>
           </Tooltip>
         </div>
@@ -971,6 +984,34 @@ export function DashboardClient() {
                   setCurrentPage(1);
                 }}
               />
+
+              <button
+                type="button"
+                aria-pressed={startupsOnly}
+                onClick={() => {
+                  setStartupsOnly((prev) => !prev);
+                  setCurrentPage(1);
+                }}
+                className={cn(
+                  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  startupsOnly
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+                )}
+              >
+                <Rocket className="size-3.5" />
+                <span>Startups Only</span>
+                <span
+                  className={cn(
+                    "tabular-nums text-[11px]",
+                    startupsOnly
+                      ? "text-primary-foreground/80"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {startupOpenCount}
+                </span>
+              </button>
 
               <Select
                 items={STIPEND_ITEMS}
@@ -1109,7 +1150,7 @@ export function DashboardClient() {
                         </p>
                         <p className="text-xs leading-relaxed text-muted-foreground">
                           {hasActiveFilters
-                            ? "Try broadening your search or resetting the location, domain, compensation, or verification filters."
+                            ? "Try broadening your search or resetting the location, domain, startup, compensation, or verification filters."
                             : "Run the Python collector in Milestone 3 to pull live listings into Supabase."}
                         </p>
                         {hasActiveFilters && (

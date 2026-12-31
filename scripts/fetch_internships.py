@@ -24,6 +24,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,34 @@ SEED_ATS_COMPANIES_PATH = Path(__file__).resolve().parent / "seed_ats_companies.
 GREENHOUSE_API_URL = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
 LEVER_API_URL = "https://api.lever.co/v0/postings/{slug}?mode=json"
 ASHBY_API_URL = "https://api.ashbyhq.com/posting-api/job-board/{slug}"
+
+ACCEL_GETRO_COLLECTION_ID = "8672"
+ACCEL_GETRO_API_URL = (
+    f"https://api.getro.com/api/v2/collections/{ACCEL_GETRO_COLLECTION_ID}/search/jobs"
+)
+ACCEL_SOURCE_REPO = "jobs.accel.com"
+
+HASJOB_FEED_URL = "https://hasjob.co/feed"
+HASJOB_SOURCE_REPO = "hasjob.co"
+
+WAAS_JOBS_URL = "https://www.workatastartup.com/jobs"
+WAAS_SOURCE_REPO = "workatastartup.com"
+
+HN_ALGOLIA_SEARCH_URL = (
+    "https://hn.algolia.com/api/v1/search_by_date"
+    "?tags=story,author_whoishiring&hitsPerPage=10"
+)
+HN_ALGOLIA_ITEM_URL = "https://hn.algolia.com/api/v1/items/{item_id}"
+HN_SOURCE_REPO = "hn-who-is-hiring"
+
+_INDIA_OR_REMOTE_RE = re.compile(
+    r"\b(?:india|indian|bengaluru|bangalore|bangaluru|blr|mumbai|bombay|pune|"
+    r"gurugram|gurgaon|noida|delhi|ncr|hyderabad|chennai|kolkata|ahmedabad|"
+    r"kochi|jaipur|indore|chandigarh|coimbatore|thiruvananthapuram|trivandrum|"
+    r"remote|work\s+from\s+home|wfh|distributed|anywhere)\b",
+    re.IGNORECASE,
+)
+_HREF_RE = re.compile(r'href=["\'](https?://[^"\']+)["\']', re.IGNORECASE)
 
 INTERN_TITLE_RE = re.compile(
     r"(?<![a-zA-Z])(?:intern|interns|internship|internships|apprentice|apprenticeship|trainee|trainees)(?![a-zA-Z])",
@@ -572,6 +601,26 @@ def http_get_text(url: str, timeout: int = 30) -> str:
         return resp.read().decode("utf-8", errors="replace")
 
 
+def http_post_json(
+    url: str,
+    payload: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: int = 20,
+) -> str:
+    req_headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    if headers:
+        req_headers.update(headers)
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
 def clean_text(raw: str) -> str:
     # Unwrap markdown links before stripping HTML tags so icon-only links like [<kbd>🔗</kbd>](url) drop cleanly.
     text = MD_LINK_RE.sub(
@@ -649,6 +698,7 @@ def _build_listing(
     jd_summary: str | None,
     apply_url: str,
     source_repo: str,
+    source_type: str = "general",
     posted_at: str | None = None,
 ) -> dict[str, Any]:
     return {
@@ -660,6 +710,7 @@ def _build_listing(
         "jd_summary": jd_summary,
         "apply_url": apply_url.strip(),
         "source_repo": source_repo,
+        "source_type": source_type,
         "posted_at": posted_at,
         "status": "open",
     }
@@ -1468,6 +1519,7 @@ def parse_greenhouse_board(
                 jd_summary=jd_summary,
                 apply_url=apply_url,
                 source_repo=source_repo,
+                source_type="startup",
                 posted_at=posted_at,
             )
         )
@@ -1550,6 +1602,7 @@ def parse_lever_board(
                 jd_summary=jd_summary,
                 apply_url=apply_url,
                 source_repo=source_repo,
+                source_type="startup",
                 posted_at=posted_at,
             )
         )
@@ -1632,10 +1685,426 @@ def parse_ashby_board(
                 jd_summary=jd_summary,
                 apply_url=apply_url,
                 source_repo=source_repo,
+                source_type="startup",
                 posted_at=posted_at,
             )
         )
     return results
+
+
+def _format_getro_compensation(job: dict[str, Any]) -> str | None:
+    if not job.get("compensation_public"):
+        return None
+    min_cents = job.get("compensation_amount_min_cents")
+    max_cents = job.get("compensation_amount_max_cents")
+    low = (min_cents / 100.0) if isinstance(min_cents, (int, float)) else None
+    high = (max_cents / 100.0) if isinstance(max_cents, (int, float)) else None
+    base = _format_salary(low, high, job.get("compensation_currency"))
+    if not base:
+        return None
+    period = clean_text(str(job.get("compensation_period") or ""))
+    return f"{base}/{period}" if period else base
+
+
+def parse_accel_jobs(
+    raw_json: str,
+    *,
+    limit: int = 0,
+    source_repo: str = ACCEL_SOURCE_REPO,
+) -> list[dict[str, Any]]:
+    """Parse internship listings from Accel's Getro v2 search API response."""
+    payload = json.loads(raw_json)
+    results_obj = payload.get("results") if isinstance(payload, dict) else None
+    jobs = results_obj.get("jobs") if isinstance(results_obj, dict) else None
+    if not isinstance(jobs, list):
+        return []
+
+    parsed: list[dict[str, Any]] = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        title = clean_text(str(job.get("title") or ""))
+        seniority = clean_text(str(job.get("seniority") or "")).lower()
+        if not is_internship_role(title) and seniority != "internship":
+            continue
+        apply_url = str(job.get("url") or "").strip()
+        if not is_http_url(apply_url):
+            continue
+
+        org = job.get("organization") if isinstance(job.get("organization"), dict) else {}
+        company = clean_text(str(org.get("name") or "")) or "Unknown"
+
+        raw_locs = job.get("locations") if isinstance(job.get("locations"), list) else []
+        work_mode = clean_text(str(job.get("work_mode") or "")).lower()
+        is_remote = work_mode == "remote"
+        location = normalize_city_location(
+            raw_locs if raw_locs else None,
+            is_remote=is_remote,
+            default="India",
+        )
+
+        stipend = _format_getro_compensation(job)
+        summary_parts: list[str] = ["VC Portfolio: Accel"]
+        stage = clean_text(str(org.get("stage") or "")).replace("_", " ").title()
+        if stage:
+            summary_parts.append(f"Stage: {stage}")
+        skills = job.get("skills")
+        if isinstance(skills, list):
+            clean_skills = [clean_text(str(s)) for s in skills[:6] if str(s).strip()]
+            if clean_skills:
+                summary_parts.append(f"Skills: {', '.join(clean_skills)}")
+        jd_summary = " | ".join(summary_parts)
+
+        domain = classify_domain(
+            None,
+            role=title,
+            summary=" ".join(str(s) for s in (skills or [])[:6]) if isinstance(skills, list) else "",
+        )
+        posted_at = normalize_posted_at(job.get("created_at"))
+        parsed.append(
+            _build_listing(
+                company=company,
+                role=title or "Internship",
+                domain=domain,
+                location=location,
+                stipend=stipend,
+                jd_summary=jd_summary,
+                apply_url=apply_url,
+                source_repo=source_repo,
+                source_type="startup",
+                posted_at=posted_at,
+            )
+        )
+        if limit > 0 and len(parsed) >= limit:
+            break
+    return parsed
+
+
+def fetch_accel_jobs(
+    *,
+    limit: int = 0,
+    max_pages: int = 5,
+    timeout: int = 20,
+) -> list[dict[str, Any]]:
+    """Fetch Indian startup internships from Accel's Getro v2 public JSON API."""
+    headers = {
+        "Origin": "https://jobs.accel.com",
+        "Referer": "https://jobs.accel.com/",
+    }
+    rows: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    filters = {"searchable_locations": ["India"], "seniority": ["internship"]}
+    for page in range(max_pages):
+        payload = {
+            "hitsPerPage": 20,
+            "page": page,
+            "filters": filters,
+        }
+        raw = http_post_json(
+            ACCEL_GETRO_API_URL,
+            payload,
+            headers=headers,
+            timeout=timeout,
+        )
+        data = json.loads(raw)
+        batch = (data.get("results") or {}).get("jobs") or []
+        if not batch:
+            break
+        for item in parse_accel_jobs(raw):
+            key = item["apply_url"].strip()
+            if key in seen_urls:
+                continue
+            seen_urls.add(key)
+            rows.append(item)
+            if limit > 0 and len(rows) >= limit:
+                return rows
+        if len(batch) < 20:
+            break
+    return rows
+
+
+def parse_hasjob_feed(
+    xml_text: str,
+    *,
+    limit: int = 0,
+    source_repo: str = HASJOB_SOURCE_REPO,
+) -> list[dict[str, Any]]:
+    """Parse startup internship entries from Hasjob's public Atom RSS feed."""
+    if not xml_text.strip():
+        return []
+    root = ET.fromstring(xml_text)
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    entries = root.findall(".//atom:entry", ns)
+    if not entries:
+        entries = [el for el in root.iter() if el.tag.endswith("entry")]
+
+    parsed: list[dict[str, Any]] = []
+    for entry in entries:
+        def _child_text(local_name: str) -> str:
+            for child in entry:
+                if child.tag.split("}")[-1] == local_name:
+                    if local_name == "link":
+                        href = child.attrib.get("href", "")
+                        if href:
+                            return href
+                    return child.text or ""
+            return ""
+
+        title = clean_text(_child_text("title"))
+        content_html = _child_text("content")
+        summary_html = _child_text("summary")
+        raw_desc = content_html or summary_html
+        if not is_internship_role(title):
+            continue
+
+        entry_id = _child_text("id").strip()
+        link_href = _child_text("link").strip()
+        apply_url = entry_id if is_http_url(entry_id) else link_href
+        if not is_http_url(apply_url):
+            continue
+
+        company_m = re.search(
+            r"<strong>\s*(?:<a[^>]*>)?([^<]+)(?:</a>)?\s*</strong>",
+            raw_desc,
+            re.IGNORECASE,
+        )
+        company = clean_text(company_m.group(1)) if company_m else "Unknown"
+        if company == "Unknown":
+            parsed_url = urllib.parse.urlparse(apply_url)
+            parts = [p for p in parsed_url.path.split("/") if p]
+            if parts:
+                company = parts[0].split(".")[0].replace("-", " ").title()
+
+        raw_loc = _child_text("location")
+        location = normalize_city_location(raw_loc, default="India")
+        desc_text = clean_text(raw_desc)
+        if len(desc_text) > 260:
+            desc_text = desc_text[:257].rstrip() + "..."
+        domain = classify_domain(None, role=title, summary=desc_text)
+        posted_at = normalize_posted_at(_child_text("published")) or normalize_posted_at(
+            _child_text("updated")
+        )
+        parsed.append(
+            _build_listing(
+                company=company,
+                role=title,
+                domain=domain,
+                location=location,
+                stipend=None,
+                jd_summary=desc_text or "Startup board: Hasjob",
+                apply_url=apply_url,
+                source_repo=source_repo,
+                source_type="startup",
+                posted_at=posted_at,
+            )
+        )
+        if limit > 0 and len(parsed) >= limit:
+            break
+    return parsed
+
+
+def parse_waas_page(
+    html_text: str,
+    *,
+    limit: int = 0,
+    source_repo: str = WAAS_SOURCE_REPO,
+) -> list[dict[str, Any]]:
+    """Parse internship listings from YC Work at a Startup Inertia data-page JSON."""
+    match = re.search(r'data-page="([^"]+)"', html_text)
+    if not match:
+        return []
+    page_data = json.loads(html.unescape(match.group(1)))
+    props = page_data.get("props") if isinstance(page_data, dict) else None
+    jobs = props.get("jobs") if isinstance(props, dict) else None
+    if not isinstance(jobs, list):
+        return []
+
+    parsed: list[dict[str, Any]] = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        title = clean_text(str(job.get("title") or ""))
+        job_type = clean_text(str(job.get("jobType") or ""))
+        if not is_internship_role(title) and not is_internship_role(job_type):
+            continue
+        raw_apply_url = str(job.get("applyUrl") or "").strip()
+        if job.get("id") and (
+            not raw_apply_url or "account.ycombinator.com/authenticate" in raw_apply_url
+        ):
+            apply_url = f"https://www.workatastartup.com/jobs/{job['id']}"
+        else:
+            apply_url = raw_apply_url
+        if not is_http_url(apply_url):
+            continue
+
+        company = clean_text(str(job.get("companyName") or "")) or "Unknown"
+        raw_loc = str(job.get("location") or "")
+        location = normalize_city_location(raw_loc, default="Remote")
+        stipend = normalize_stipend(job.get("salary"))
+
+        summary_parts: list[str] = ["YC Work at a Startup"]
+        batch = clean_text(str(job.get("companyBatch") or ""))
+        if batch:
+            summary_parts.append(f"Batch: {batch}")
+        one_liner = clean_text(str(job.get("companyOneLiner") or ""))
+        if one_liner:
+            if len(one_liner) > 180:
+                one_liner = one_liner[:177].rstrip() + "..."
+            summary_parts.append(one_liner)
+        jd_summary = " | ".join(summary_parts)
+
+        domain = classify_domain(
+            clean_text(str(job.get("roleType") or "")) or None,
+            role=title,
+            summary=one_liner,
+        )
+        posted_at = normalize_posted_at(job.get("companyLastActiveAt"))
+        parsed.append(
+            _build_listing(
+                company=company,
+                role=title or "Internship",
+                domain=domain,
+                location=location,
+                stipend=stipend,
+                jd_summary=jd_summary,
+                apply_url=apply_url,
+                source_repo=source_repo,
+                source_type="startup",
+                posted_at=posted_at,
+            )
+        )
+        if limit > 0 and len(parsed) >= limit:
+            break
+    return parsed
+
+
+def find_latest_hn_hiring_thread_id(search_json: str) -> str | None:
+    """Extract the objectID of the latest 'Ask HN: Who is hiring?' story."""
+    payload = json.loads(search_json)
+    hits = payload.get("hits") if isinstance(payload, dict) else None
+    if not isinstance(hits, list):
+        return None
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        title = clean_text(str(hit.get("title") or "")).lower()
+        if "who is hiring" in title and "wants to be hired" not in title:
+            object_id = str(hit.get("objectID") or "").strip()
+            if object_id:
+                return object_id
+    return None
+
+
+def _extract_hn_apply_url(raw_html: str, comment_id: str) -> str:
+    # Unescape before regex matching because Algolia encodes slashes as &#x2F;.
+    unescaped = html.unescape(raw_html or "")
+    links = _HREF_RE.findall(unescaped)
+    for url in links:
+        if not is_http_url(url):
+            continue
+        host = (urllib.parse.urlparse(url).hostname or "").lower().removeprefix("www.")
+        if any(_host_matches(host, blocked) for blocked in BLOCKED_AGGREGATORS):
+            continue
+        if host in ("news.ycombinator.com", "ycombinator.com"):
+            continue
+        return url
+    return f"https://news.ycombinator.com/item?id={comment_id}"
+
+
+def parse_hn_hiring_comments(
+    item_json: str,
+    *,
+    limit: int = 0,
+    source_repo: str = HN_SOURCE_REPO,
+) -> list[dict[str, Any]]:
+    """Extract India/Remote + intern comments from an HN 'Who is hiring?' thread."""
+    payload = json.loads(item_json)
+    if not isinstance(payload, dict):
+        return []
+    children = payload.get("children")
+    if not isinstance(children, list):
+        return []
+
+    parsed: list[dict[str, Any]] = []
+    for child in children:
+        if not isinstance(child, dict):
+            continue
+        raw_html = str(child.get("text") or "")
+        if not raw_html.strip():
+            continue
+        with_breaks = re.sub(r"<p\s*/?>|<br\s*/?>", "\n", raw_html, flags=re.IGNORECASE)
+        plain = html.unescape(HTML_TAG_RE.sub("", with_breaks))
+        plain = re.sub(r"\r\n?", "\n", plain).strip()
+        if not plain:
+            continue
+        if not is_internship_role(plain) or not _INDIA_OR_REMOTE_RE.search(plain):
+            continue
+
+        lines = [line.strip() for line in plain.splitlines() if line.strip()]
+        header = lines[0] if lines else plain[:120]
+        parts = [clean_text(p) for p in header.split("|") if clean_text(p)]
+        company = (parts[0] if parts else clean_text(header))[:80] or "HN Startup"
+
+        role = "Internship"
+        for segment in parts[1:]:
+            if is_internship_role(segment):
+                role = segment[:120]
+                break
+        if role == "Internship" and len(parts) > 1:
+            role = f"{parts[1][:100]} (Intern)"
+
+        matched_cities: list[str] = []
+        for canonical, pattern in _CITY_ALIAS_RULES:
+            if pattern.search(header):
+                matched_cities.append(canonical)
+        if not matched_cities and re.search(r"\bindia\b", header, re.IGNORECASE):
+            matched_cities.append("India")
+        if _REMOTE_RE.search(header) and "Remote" not in matched_cities:
+            matched_cities.append("Remote")
+        location = (
+            normalize_city_location(matched_cities, default="Remote")
+            if matched_cities
+            else "Remote"
+        )
+        comment_id = str(child.get("id") or "").strip()
+        apply_url = _extract_hn_apply_url(raw_html, comment_id)
+        if not is_http_url(apply_url):
+            continue
+
+        summary = clean_text(" ".join(lines[1:])) if len(lines) > 1 else clean_text(plain)
+        if len(summary) > 260:
+            summary = summary[:257].rstrip() + "..."
+        jd_summary = f"HN Who is Hiring | {summary}" if summary else "HN Who is Hiring"
+
+        domain = classify_domain(None, role=role, summary=plain[:400])
+        posted_at = normalize_posted_at(child.get("created_at"))
+        parsed.append(
+            _build_listing(
+                company=company,
+                role=role,
+                domain=domain,
+                location=location,
+                stipend=None,
+                jd_summary=jd_summary,
+                apply_url=apply_url,
+                source_repo=source_repo,
+                source_type="startup",
+                posted_at=posted_at,
+            )
+        )
+        if limit > 0 and len(parsed) >= limit:
+            break
+    return parsed
+
+
+def fetch_hn_who_is_hiring(*, limit: int = 0, timeout: int = 20) -> list[dict[str, Any]]:
+    """Fetch the latest HN 'Who is hiring?' thread via Algolia API and parse intern posts."""
+    search_raw = http_get_text(HN_ALGOLIA_SEARCH_URL, timeout=timeout)
+    thread_id = find_latest_hn_hiring_thread_id(search_raw)
+    if not thread_id:
+        return []
+    item_raw = http_get_text(HN_ALGOLIA_ITEM_URL.format(item_id=thread_id), timeout=timeout)
+    return parse_hn_hiring_comments(item_raw, limit=limit)
 
 
 def _fetch_ats_boards(
@@ -1821,7 +2290,7 @@ def verify_listings(
 
 
 def deduplicate_listings(listings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop duplicate apply_url rows (keeping the first, filling missing posted_at)."""
+    """Drop duplicate apply_url rows (keeping the first, filling missing posted_at and startup tag)."""
     by_url: dict[str, dict[str, Any]] = {}
     unique: list[dict[str, Any]] = []
     for item in listings:
@@ -1830,6 +2299,8 @@ def deduplicate_listings(listings: list[dict[str, Any]]) -> list[dict[str, Any]]
         if existing is not None:
             if not existing.get("posted_at") and item.get("posted_at"):
                 existing["posted_at"] = item["posted_at"]
+            if existing.get("source_type") != "startup" and item.get("source_type") == "startup":
+                existing["source_type"] = "startup"
             continue
         copy = dict(item)
         by_url[key] = copy
@@ -2186,6 +2657,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Skip fetching from curated Greenhouse/Lever/Ashby ATS seed boards.",
     )
     parser.add_argument(
+        "--limit-startups",
+        type=int,
+        default=0,
+        help="Max listings to keep per startup board source (Accel, Hasjob, WAAS, HN; 0 = all).",
+    )
+    parser.add_argument(
+        "--skip-startups",
+        action="store_true",
+        help="Skip fetching from VC/startup boards and HN Who is Hiring.",
+    )
+    parser.add_argument(
         "--workers",
         type=int,
         default=12,
@@ -2282,6 +2764,36 @@ def main(argv: list[str] | None = None) -> int:
             ats_rows = fetcher_fn(entries, timeout=12, max_workers=args.workers)
             print(f"  Parsed {len(ats_rows)} {label} internship listings.")
             all_rows.extend(ats_rows)
+
+    if args.skip_startups:
+        print("Skipping startup board sources (--skip-startups).")
+    else:
+        startup_fetchers = (
+            (ACCEL_SOURCE_REPO, lambda: fetch_accel_jobs(limit=args.limit_startups)),
+            (
+                HASJOB_SOURCE_REPO,
+                lambda: parse_hasjob_feed(
+                    http_get_text(HASJOB_FEED_URL, timeout=20),
+                    limit=args.limit_startups,
+                ),
+            ),
+            (
+                WAAS_SOURCE_REPO,
+                lambda: parse_waas_page(
+                    http_get_text(WAAS_JOBS_URL, timeout=20),
+                    limit=args.limit_startups,
+                ),
+            ),
+            (HN_SOURCE_REPO, lambda: fetch_hn_who_is_hiring(limit=args.limit_startups)),
+        )
+        for label, fetcher in startup_fetchers:
+            print(f"Fetching {label}...")
+            try:
+                startup_rows = fetcher()
+                print(f"  Parsed {len(startup_rows)} {label} startup internship listings.")
+                all_rows.extend(startup_rows)
+            except Exception as exc:
+                print(f"  Warning: failed to fetch {label}: {exc}", file=sys.stderr)
 
     combined = deduplicate_listings(all_rows)
     dismissed_urls: set[str] = set()

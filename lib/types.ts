@@ -1,5 +1,6 @@
 export type VerificationStatus = "verified" | "not_verified";
 export type InternshipStatus = "open" | "closed";
+export type SourceType = "general" | "startup";
 export type StipendCategory = "paid" | "unpaid" | "not_revealed";
 export type ApplicationStage =
   | "saved"
@@ -18,6 +19,7 @@ export interface Internship {
   jd_summary: string | null;
   apply_url: string;
   source_repo: string;
+  source_type: SourceType;
   verification_status: VerificationStatus;
   status: InternshipStatus;
   posted_at: string | null;
