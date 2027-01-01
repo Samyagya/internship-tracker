@@ -885,7 +885,7 @@ export function DashboardClient() {
             </TooltipTrigger>
             <TooltipContent className="text-xs">
               Reloads the latest data from Supabase (scraping runs
-              automatically daily at 6:00 AM IST via GitHub Actions).
+              automatically daily at 12:00 noon IST via GitHub Actions).
             </TooltipContent>
           </Tooltip>
         </div>

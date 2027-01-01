@@ -3,7 +3,7 @@ name: Refresh Internships
 on:
   schedule:
     # Runs daily at 00:30 UTC (06:00 IST) so fresh startup listings are ready before evening sessions
-    - cron: "30 0 * * *"
+    - cron: "30 6 * * *"
   workflow_dispatch:
 
 jobs:
